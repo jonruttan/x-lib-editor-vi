@@ -41,6 +41,7 @@
 (import editor/undo Undo)
 (import editor/keys Keys)
 (import editor/screen Pane pane-goto)
+(import editor/vi/options Options)
 
 ; --- the platform's calls, under the names the editor uses ---------------------
 
@@ -213,7 +214,6 @@
 (def %vi-filename ())
 (def %vi-files ())
 (def %vi-optind 0)
-(def %vi-tabstop 8)
 (def %vi-status "")         ; a message waiting for the bottom line
 (def %vi-have-status 0)     ; 1 when one is waiting, 2 in reverse video
 (def %vi-last-status ())    ; the status line's bufsum, nil to draw it again
@@ -327,7 +327,9 @@
 ; --- columns ----------------------------------------------------------------
 
 (def %vi-next-tabstop
-  (fn (_ col) (vi+ col (vi- (vi- %vi-tabstop 1) (vi% col %vi-tabstop)))))
+  (fn (_ col)
+    (def ts (%vi-opts tabstop))
+    (vi+ col (vi- (vi- ts 1) (vi% col ts)))))
 
 ; the column after the byte C shown at column CO
 (def %vi-next-column
@@ -595,7 +597,7 @@
           (set! %vi-drawn-screen %vi-screen)
           (set! %vi-drawn-version (%vi-text-version))
           (set! %vi-drawn-top %vi-screenbegin)
-          (set! %vi-drawn-tabstop %vi-tabstop)))
+          (set! %vi-drawn-tabstop (%vi-opts tabstop))))
     (%vi-place-cursor %vi-crow %vi-ccol)
     (if %vi-keep-index () (set! %vi-cindex (vi+ %vi-ccol %vi-offset)))
     (set! %vi-old-offset %vi-offset)))
@@ -607,7 +609,7 @@
       ((not (eq? %vi-screen %vi-drawn-screen)) #f)
       ((not (= (%vi-text-version) %vi-drawn-version)) #f)
       ((not (= %vi-screenbegin %vi-drawn-top)) #f)
-      (#t (= %vi-tabstop %vi-drawn-tabstop)))))
+      (#t (= (%vi-opts tabstop) %vi-drawn-tabstop)))))
 
 ; the rows the screen shows from the line at TP, all but the bottom one
 (def %vi-format-rows
@@ -1063,8 +1065,9 @@
 
 (def %vi-prev-tabstop
   (fn (_ col)
-    (def m (vi% col %vi-tabstop))
-    (vi- col (if (= m 0) %vi-tabstop m))))
+    (def ts (%vi-opts tabstop))
+    (def m (vi% col ts))
+    (vi- col (if (= m 0) ts m))))
 
 (def %vi-indent-len
   (fn (_ p) (%vi-indent-end p p)))
@@ -1216,7 +1219,7 @@
 
 ; busybox's dc_i and dc5: a change of mode ends a run of typing
 (def %vi-start-insert!
-  (fn (_) (set! %vi-newindent -1) (set! %vi-cmd-mode 1) (%vi-undo-queue-commit!)))
+  (fn (_) (%vi-opts newindent! -1) (set! %vi-cmd-mode 1) (%vi-undo-queue-commit!)))
 
 (def %vi-start-replace!
   (fn (_) (set! %vi-cmd-mode 2) (%vi-undo-queue-commit!) (set! %vi-rstart %vi-dot)))
@@ -1355,7 +1358,7 @@
 (def %vi-cmd-open-above
   (fn (_)
     (%vi-dot-begin!)
-    (set! %vi-newindent (%vi-get-column (vi+ %vi-dot (%vi-indent-len %vi-dot))))
+    (%vi-opts newindent! (%vi-get-column (vi+ %vi-dot (%vi-indent-len %vi-dot))))
     (%vi-cmd-open)
     (if (%vi-opt? %vi-ai) () (%vi-dot-prev!))
     (%vi-start-insert!)))
@@ -1632,7 +1635,6 @@
     (set! %vi-offset 0)
     (set! %vi-old-offset 0)
     (set! %vi-rstart 0)
-    (set! %vi-tabstop 8)
     (set! %vi-last-search-char 0)
     (set! %vi-last-search-cmd 0)
     (set! %vi-last-search-pattern "")

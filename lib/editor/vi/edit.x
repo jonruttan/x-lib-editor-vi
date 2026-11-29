@@ -137,7 +137,7 @@
     (def from (if whole? (%vi-begin-line p) p))
     (def to (if whole? (%vi-end-line q) q))
     (if (if whole? (= c #\c) #f)
-      (set! %vi-newindent (%vi-get-column (vi+ from (%vi-indent-len from))))
+      (%vi-opts newindent! (%vi-get-column (vi+ from (%vi-indent-len from))))
       ())
     (set! %vi-dot
       (%vi-yank-delete from to type (if (%vi-one-of? c (list #\y #\Y)) #f #t) %vi-allow-undo))
@@ -193,7 +193,7 @@
 
 (def %vi-unindent
   (fn (self p j undo)
-    (if (if (= (%vi-byte p) #\space) (vi< j %vi-tabstop) #f)
+    (if (if (= (%vi-byte p) #\space) (vi< j (%vi-opts tabstop)) #f)
       (do (%vi-hole-delete! p p (first undo))
           (set-first! undo %vi-allow-undo-chain)
           (self p (vi+ j 1) undo))
