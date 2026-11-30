@@ -8,8 +8,8 @@
 ;
 ; :set and the options it sets, each busybox's (editors/vi.c, with
 ; FEATURE_VI_SETOPTS): autoindent, expandtab, flash, ignorecase, showmatch
-; and tabstop, and x's own syntax and theme (lib/editor/vi/syntax.x).  An option is a
-; bit of %vi-setops, as busybox's vi_setops.
+; and tabstop, and x's own syntax and theme (lib/editor/vi/syntax.x).  The
+; options themselves are an editor/vi/options Options, one each run.
 ; What each one does lives here, called from the places busybox checks it:
 ; char_insert for autoindent, expandtab and showmatch, indicate_error for
 ; flash, char_search for ignorecase.
@@ -18,46 +18,25 @@
 
 (module editor/vi/editor)
 
-(def %vi-ai 1)          ; autoindent
-(def %vi-et 2)          ; expandtab
-(def %vi-fl 4)          ; flash for the bell
-(def %vi-ic 8)          ; ignorecase
-(def %vi-sm 16)         ; showmatch
-(def %vi-ts 32)         ; tabstop, whose value is %vi-tabstop
-(def %vi-sy 64)         ; syntax, x's own: colour by the file's grammar
-(def %vi-th 128)        ; theme, x's own, whose value is the Theme in use
+(def %vi-ai (Options ai))   ; autoindent
+(def %vi-et (Options et))   ; expandtab
+(def %vi-fl (Options fl))   ; flash for the bell
+(def %vi-ic (Options ic))   ; ignorecase
+(def %vi-sm (Options sm))   ; showmatch
+(def %vi-ts (Options ts))   ; tabstop
+(def %vi-sy (Options sy))   ; syntax, x's own: colour by the file's grammar
+(def %vi-th (Options th))   ; theme, x's own, whose value is the Theme in use
 
-(def %vi-setops 0)
-(def %vi-indentcol 0)   ; the column of the autoindent just made, or 0
-(def %vi-newindent -1)  ; the indent O and cc open a line with, or -1
+; the run's options, made at its start: until then the class
+(def %vi-opts Options)
 
 ; busybox's INIT_G: every option off, as each run starts
 (def %vi-options-init!
   (fn (_)
-    (set! %vi-setops 0)
-    (set! %vi-indentcol 0)
-    (set! %vi-newindent -1)
+    (set! %vi-opts (Options make))
     (%vi-syntax-init!)))
 
-(def %vi-opt? (fn (_ bit) (if (= (vi& %vi-setops bit) 0) #f #t)))
-
-; each name :set takes, short and long, and its bit
-(def %vi-opt-names
-  (list (pair "ai" %vi-ai) (pair "autoindent" %vi-ai)
-        (pair "et" %vi-et) (pair "expandtab" %vi-et)
-        (pair "fl" %vi-fl) (pair "flash" %vi-fl)
-        (pair "ic" %vi-ic) (pair "ignorecase" %vi-ic)
-        (pair "sm" %vi-sm) (pair "showmatch" %vi-sm)
-        (pair "ts" %vi-ts) (pair "tabstop" %vi-ts)
-        (pair "sy" %vi-sy) (pair "syntax" %vi-sy)
-        (pair "theme" %vi-th)))
-
-(def %vi-opt-bit
-  (fn (self name opts)
-    (match
-      ((null? opts) 0)
-      ((string=? name (first (first opts))) (rest (first opts)))
-      (#t (self name (rest opts))))))
+(def %vi-opt? (fn (_ bit) (%vi-opts on? bit)))
 
 ; --- :set -------------------------------------------------------------------
 
@@ -75,7 +54,7 @@
     (%str-concat
       (list (%vi-no %vi-ai) "autoindent " (%vi-no %vi-et) "expandtab "
             (%vi-no %vi-fl) "flash " (%vi-no %vi-ic) "ignorecase "
-            (%vi-no %vi-sm) "showmatch tabstop=" (%vi-num->str %vi-tabstop)
+            (%vi-no %vi-sm) "showmatch tabstop=" (%vi-num->str (%vi-opts tabstop))
             (if (%vi-opt? %vi-sy) (string-append " syntax" (%vi-grammar-shown) (%vi-theme-shown)) "")))))
 ; =NAME, only for a grammar syntax=NAME named
 (def %vi-grammar-shown
@@ -105,16 +84,15 @@
     (def no (if (vi< 1 (byte-len word)) (string=? (vi-bsub word 0 2) "no") #f))
     (def from (if no 2 0))
     (def eq (%vi-eq-at word 0))
-    (def bit (%vi-opt-bit (vi-bsub word from (vi- (if (vi< eq 0) (byte-len word) eq) from))
-               %vi-opt-names))
+    (def bit (Options bit (vi-bsub word from (vi- (if (vi< eq 0) (byte-len word) eq) from))))
     (match
       ((= bit 0) (%vi-bad-option word))
       ((= bit %vi-ts) (%vi-set-tabstop word (if no -1 eq)))
       ((= bit %vi-th) (%vi-set-theme word (if no -1 eq)))
       ((= bit %vi-sy) (%vi-set-syntax word no eq))
       ((vi< -1 eq) (%vi-bad-option word))
-      (no (set! %vi-setops (if (%vi-opt? bit) (vi- %vi-setops bit) %vi-setops)))
-      (#t (set! %vi-setops (if (%vi-opt? bit) %vi-setops (vi+ %vi-setops bit)))))))
+      (no (%vi-opts off! bit))
+      (#t (%vi-opts on! bit)))))
 
 (def %vi-eq-at
   (fn (self s i)
@@ -130,7 +108,7 @@
   (fn (_ word eq)
     (def t (if (vi< eq 0) -1 (%vi-strtou word (vi+ eq 1))))
     (if (if (vi< 0 t) (vi< t 33) #f)
-      (set! %vi-tabstop t)
+      (%vi-opts tabstop! t)
       (%vi-bad-option word))))
 
 ; theme=NAME: draw in the theme of that name x/tool/syntax knows, the
@@ -154,8 +132,7 @@
       ((if (vi< eq 0) #f (if no #t (null? g))) (%vi-bad-option word))
       (#t (do (set! %vi-grammar-set g)
               (set! %vi-grammar-set-for %vi-filename)
-              (set! %vi-setops (vi- %vi-setops (vi& %vi-setops %vi-sy)))
-              (if no () (set! %vi-setops (vi+ %vi-setops %vi-sy))))))))
+              (if no (%vi-opts off! %vi-sy) (%vi-opts on! %vi-sy)))))))
 
 ; the number at I of S as busybox's bb_strtou reads it: a digit or a letter
 ; first, and no digit or letter after the digits; -1 when it is not one.
@@ -225,7 +202,7 @@
 
 ; --- autoindent and expandtab -----------------------------------------------
 
-(def %vi-indent-reset (fn (_ p) (set! %vi-indentcol 0) p))
+(def %vi-indent-reset (fn (_ p) (%vi-opts indentcol! 0) p))
 
 ; after the byte C went in before P: showmatch for a closing bracket, and
 ; autoindent for a newline
@@ -242,9 +219,10 @@
 ; took, put before the newline unless that ends the text
 (def %vi-autoindent
   (fn (_ p undo)
-    (if (vi< %vi-newindent 0)
+    (def newindent (%vi-opts newindent))
+    (if (vi< newindent 0)
       (%vi-indent-as-before p undo)
-      (%vi-indent-by (if (= p (vi- %vi-end 1)) p (vi- p 1)) %vi-newindent undo))))
+      (%vi-indent-by (if (= p (vi- %vi-end 1)) p (vi- p 1)) newindent undo))))
 
 ; a line empty but for the autoindent just made gives its indent to the new
 ; line after it -- a move busybox makes without a record
@@ -253,7 +231,7 @@
     (def bol (%vi-prev-line p))
     (def len (%vi-indent-len bol))
     (def col (%vi-get-column (vi+ bol len)))
-    (if (if (vi< 0 len) (= col %vi-indentcol) #f)
+    (if (if (vi< 0 len) (= col (%vi-opts indentcol)) #f)
       (do (%vi-hole-delete! (vi+ bol len) (vi+ bol len) %vi-no-undo)
           (%vi-byte-insert! bol 10)
           p)
@@ -263,10 +241,11 @@
 ; spaces; recorded as the autoindent while inserting
 (def %vi-indent-by
   (fn (_ p col undo)
-    (def ntab (if (%vi-opt? %vi-et) 0 (vi/ col %vi-tabstop)))
-    (def nspc (if (%vi-opt? %vi-et) col (vi% col %vi-tabstop)))
+    (def ts (%vi-opts tabstop))
+    (def ntab (if (%vi-opt? %vi-et) 0 (vi/ col ts)))
+    (def nspc (if (%vi-opt? %vi-et) col (vi% col ts)))
     (if (= col 0) (%vi-indent-reset p)
-      (do (set! %vi-indentcol (if (= %vi-cmd-mode 0) 0 col))
+      (do (%vi-opts indentcol! (if (= %vi-cmd-mode 0) 0 col))
           (%vi-string-insert! p (string-append (%vi-run #\tab ntab) (%vi-run #\space nspc))
             undo)
           (vi+ p (vi+ ntab nspc))))))
@@ -303,7 +282,7 @@
     (def len (%vi-indent-len bol))
     (match
       ((if (%vi-opt? %vi-ai) (vi< 0 len) #f)
-        (if (if (= (%vi-get-column (vi+ bol len)) %vi-indentcol)
+        (if (if (= (%vi-get-column (vi+ bol len)) (%vi-opts indentcol))
               (= (byte-at %vi-text (vi+ bol len)) #\newline)
               #f)
           (do (%vi-hole-delete! bol (vi- (vi+ bol len) 1) undo) bol)
@@ -316,7 +295,7 @@
   (fn (_ p bol)
     (if (match
           ((if (%vi-opt? %vi-ai) #f #t) #f)
-          ((= %vi-indentcol 0) #f)
+          ((= (%vi-opts indentcol) 0) #f)
           (#t (= (vi+ bol (%vi-indent-len bol)) (%vi-end-line p))))
-      (do (set! %vi-indentcol (%vi-get-column p)) p)
+      (do (%vi-opts indentcol! (%vi-get-column p)) p)
       (%vi-indent-reset p))))
