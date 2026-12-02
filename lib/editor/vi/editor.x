@@ -42,6 +42,7 @@
 (import editor/keys Keys)
 (import editor/screen Pane pane-goto)
 (import editor/vi/options Options)
+(import editor/vi/registers Registers)
 
 ; --- the platform's calls, under the names the editor uses ---------------------
 
@@ -1077,31 +1078,15 @@
       (self from (vi+ p 1))
       (vi- p from))))
 
-; the registers: a to z, 26 the one d and y use when none is named, 27 the
-; line U puts back; each the text it holds and its type, busybox's -- 0 part
-; of a line, 1 whole lines, 2 text across lines.  The count of yanks tells a
-; command whether it yanked.
-(def %vi-regs ())
-(def %vi-ydreg 26)
-(def %vi-yank-count 0)
-
-(def %vi-reg (fn (_ i) (Vector ref i %vi-regs)))
+; the run's registers, editor/vi/registers; made as the run starts
+(def %vi-regs Registers)
 
 ; busybox's text_yank: P through Q copied into register DEST, as a C string
 (def %vi-text-yank!
   (fn (_ p q dest type)
     (def a (vi-min p q))
-    (Vector set! dest (pair (vi-bsub %vi-text a (vi+ (vi- (vi-max p q) a) 1)) type)
-      %vi-regs)
-    (set! %vi-yank-count (vi+ %vi-yank-count 1))
+    (%vi-regs put! dest (vi-bsub %vi-text a (vi+ (vi- (vi-max p q) a) 1)) type)
     a))
-
-(def %vi-what-reg
-  (fn (_)
-    (match
-      ((vi< %vi-ydreg 26) (vi+ #\a %vi-ydreg))
-      ((= %vi-ydreg 27) 85)
-      (#t 68))))
 
 ; busybox's yank_status: what a command did to a register, in lines and bytes
 (def %vi-yank-status!
@@ -1110,7 +1095,7 @@
       (%str-concat
         (list op " " (%vi-num->str (%vi* (%vi-newlines-of s) cnt)) " lines ("
               (%vi-num->str (%vi* (byte-len s) cnt)) " chars) from ["
-              (bytes->str (list (%vi-what-reg))) "]")))))
+              (bytes->str (list (%vi-regs letter))) "]")))))
 
 (def %vi-newlines-of
   (fn (self s)
@@ -1128,7 +1113,7 @@
     (def a (vi-min start stop))
     (def b (vi-max start stop))
     (if (if (= type 0) (= (byte-at %vi-text a) #\newline) #f) a
-      (do (%vi-text-yank! a b %vi-ydreg type)
+      (do (%vi-text-yank! a b (%vi-regs current) type)
           (if del? (%vi-hole-delete! a b undo) a)))))
 
 ; --- the commands -----------------------------------------------------------
@@ -1625,10 +1610,8 @@
     (set! %vi-have-status 0)
     (set! %vi-bottom "")
     (set! %vi-last-status ())
-    (set! %vi-regs (Vector make 28 ()))
-    (set! %vi-yank-count 0)
+    (set! %vi-regs (Registers make))
     (set! %vi-cur-line -1)
-    (set! %vi-ydreg 26)
     (set! %vi-cindex 0)
     (set! %vi-keep-index #f)
     (set! %vi-cmd-error #f)

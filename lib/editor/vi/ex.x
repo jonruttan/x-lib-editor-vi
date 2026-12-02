@@ -371,12 +371,12 @@
 (def %vi-colon-yank
   (fn (_ got? q r)
     (def qr (%vi-or-this-line got? q r))
-    (%vi-text-yank! (first qr) (rest qr) %vi-ydreg 1)
+    (%vi-text-yank! (first qr) (rest qr) (%vi-regs current) 1)
     (%vi-status-line!
       (%str-concat
         (list "Yank " (%vi-num->str (%vi-count-lines (first qr) (rest qr)))
-              " lines (" (%vi-num->str (byte-len (first (%vi-reg %vi-ydreg))))
-              " chars) into [" (bytes->str (list (%vi-what-reg))) "]")))))
+              " lines (" (%vi-num->str (byte-len (first (%vi-regs get (%vi-regs current)))))
+              " chars) into [" (bytes->str (list (%vi-regs letter))) "]")))))
 
 ; :l -- the first line of the range spelled out, a newline as $
 (def %vi-colon-list
@@ -481,8 +481,8 @@
 (def %vi-edit-name
   (fn (_ name)
     (def size (vi-init-text-buffer! name))
-    (Vector set! 27 () %vi-regs)
-    (Vector set! %vi-ydreg () %vi-regs)
+    (%vi-regs clear! (Registers line))
+    (%vi-regs clear! (%vi-regs current))
     (set! %vi-cur-line -1)
     (%vi-status-line!
       (%str-concat
