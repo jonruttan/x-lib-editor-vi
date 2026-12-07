@@ -126,7 +126,7 @@
 ; goes on into insert mode.
 (def %vi-cmd-cdy
   (fn (_ c)
-    (def yanks %vi-yank-count)
+    (def yanks (%vi-regs yanks))
     (def range (%vi-find-range c))
     (if (null? range) (%vi-end-cmd-q!)
       (%vi-cdy-range c (first range) (first (rest range)) (rest (rest range)) yanks))))
@@ -144,9 +144,9 @@
     (if whole? (%vi-cdy-whole c p) ())
     (match
       ((= c #\c) (%vi-start-insert!))
-      (#t (do (if (= yanks %vi-yank-count) ()
+      (#t (do (if (= yanks (%vi-regs yanks)) ()
                 (%vi-yank-status! (if (= c #\d) "Delete" "Yank")
-                  (first (%vi-reg %vi-ydreg)) 1))
+                  (first (%vi-regs get (%vi-regs current))) 1))
               (%vi-end-cmd-q!))))))
 
 (def %vi-cdy-whole
@@ -209,10 +209,10 @@
 ; below or above the cursor's line
 (def %vi-cmd-put
   (fn (_ c)
-    (def r (%vi-reg %vi-ydreg))
+    (def r (%vi-regs get (%vi-regs current)))
     (if (null? r)
       (%vi-status-line-bold!
-        (string-append "Nothing in register " (bytes->str (list (%vi-what-reg)))))
+        (string-append "Nothing in register " (bytes->str (list (%vi-regs letter)))))
       (%vi-put-reg c (first r) (rest r)))))
 
 (def %vi-put-reg
@@ -252,7 +252,7 @@
 (def %vi-cmd-name-reg
   (fn (_)
     (def c (vi- (%vi| (%vi-get-one-char) 32) #\a))
-    (if (if (vi< c 0) #f (vi< c 26)) (set! %vi-ydreg c) (%vi-indicate-error))))
+    (if (if (vi< c 0) #f (vi< c 26)) (%vi-regs name! c) (%vi-indicate-error))))
 (import x/core/doors int|)
 (def %vi| int|)
 
@@ -389,7 +389,7 @@
 ; U: the line as it was when the cursor came to it
 (def %vi-cmd-U
   (fn (_)
-    (def r (%vi-reg 27))
+    (def r (%vi-regs get (Registers line)))
     (if (null? r) ()
       (%vi-undo-line (first r)))))
 
@@ -409,9 +409,9 @@
     (def b (%vi-begin-line %vi-dot))
     (if (= b %vi-cur-line) ()
       (do (set! %vi-cur-line b)
-          (%vi-text-yank! b (%vi-end-line %vi-dot) 27 0)))))
+          (%vi-text-yank! b (%vi-end-line %vi-dot) (Registers line) 0)))))
 
 ; busybox's end_cmd_q: the register named for a command reverts to the
 ; default when the command is done
 (def %vi-end-cmd-q!
-  (fn (_) (set! %vi-ydreg 26) (set! %vi-adding2q #f)))
+  (fn (_) (%vi-regs unname!) (set! %vi-adding2q #f)))
