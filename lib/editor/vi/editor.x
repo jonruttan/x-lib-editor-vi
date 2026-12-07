@@ -43,6 +43,7 @@
 (import editor/screen Pane pane-goto)
 (import editor/vi/options Options)
 (import editor/vi/registers Registers)
+(import editor/vi/marks Marks)
 
 ; --- the platform's calls, under the names the editor uses ---------------------
 
@@ -1081,6 +1082,9 @@
 ; the run's registers, editor/vi/registers; made as the run starts
 (def %vi-regs Registers)
 
+; the run's marks, editor/vi/marks; made anew as each file is read
+(def %vi-marks Marks)
+
 ; busybox's text_yank: P through Q copied into register DEST, as a C string
 (def %vi-text-yank!
   (fn (_ p q dest type)
@@ -1496,7 +1500,7 @@
       ())
     (%vi-undo-flush!)
     (%vi-modified! 0)
-    (set! %vi-marks (Vector make 28 -1))
+    (set! %vi-marks (Marks make))
     rc))
 
 ; --- the session ------------------------------------------------------------
@@ -1516,8 +1520,8 @@
     (if %vi-rowcol-error (%vi-ask-terminal!) ())
     (%vi-new-screen!)
     (vi-init-text-buffer! name)
-    (%vi-mark! 26 0)
-    (%vi-mark! 27 0)
+    (%vi-marks put! (Marks jump) 0)
+    (%vi-marks put! (Marks before) 0)
     (set! %vi-crow 0)
     (set! %vi-ccol 0)
     (%vi-reset!)

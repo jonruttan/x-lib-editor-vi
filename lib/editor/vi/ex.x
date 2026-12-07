@@ -186,7 +186,7 @@
 (def %vi-address-mark
   (fn (_ walk ts next text sign)
     (def c (%vi| (%vi-byte-of text 1) 32))
-    (def q (if (vi-in? c #\a #\z) (%vi-mark (vi- c #\a)) -1))
+    (def q (if (vi-in? c #\a #\z) (%vi-marks at (vi- c #\a)) -1))
     (if (vi< q 0)
       (do (%vi-status-line-bold! "Mark not set") ())
       (walk (rest ts) next #t (%vi-count-lines 0 q) sign))))
