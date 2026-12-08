@@ -258,24 +258,18 @@
 
 ; --- marks ------------------------------------------------------------------
 
-; the marks: a to z, then 26 the place the last jump left and 27 the one
-; before it; -1 where none is set
-(def %vi-marks ())
-(def %vi-mark (fn (_ i) (Vector ref i %vi-marks)))
-(def %vi-mark! (fn (_ i p) (Vector set! i p %vi-marks)))
-
 ; m: the cursor's place kept under a letter
 (def %vi-cmd-mark
   (fn (_)
     (def c (vi- (%vi| (%vi-get-one-char) 32) #\a))
-    (if (if (vi< c 0) #f (vi< c 26)) (%vi-mark! c %vi-dot) (%vi-indicate-error))))
+    (if (if (vi< c 0) #f (vi< c 26)) (%vi-marks put! c %vi-dot) (%vi-indicate-error))))
 
 ; ': to the line of a mark, or with '' back to where the last jump began
 (def %vi-cmd-goto-mark
   (fn (_)
     (def c (%vi| (%vi-get-one-char) 32))
     (match
-      ((vi-in? c #\a #\z) (%vi-goto-mark (%vi-mark (vi- c #\a))))
+      ((vi-in? c #\a #\z) (%vi-goto-mark (%vi-marks at (vi- c #\a))))
       ((= c #\')
         (do (set! %vi-dot (%vi-swap-context %vi-dot))
             (%vi-dot-begin!)
@@ -294,14 +288,14 @@
 (def %vi-check-context
   (fn (_ c)
     (if (%vi-one-of? c (list #\: #\% #\{ #\} #\' #\G #\H #\L #\M #\z #\/ #\? #\N #\n))
-      (do (%vi-mark! 27 (%vi-mark 26)) (%vi-mark! 26 %vi-dot))
+      (%vi-marks jumped! %vi-dot)
       ())))
 
 (def %vi-swap-context
   (fn (_ p)
-    (def m (%vi-mark 27))
+    (def m (%vi-marks at (Marks before)))
     (if (if (vi< m 0) #f (vi< m %vi-end))
-      (do (%vi-mark! 27 p) (%vi-mark! 26 m) m)
+      (do (%vi-marks put! (Marks before) p) (%vi-marks put! (Marks jump) m) m)
       p)))
 
 ; --- the rest ---------------------------------------------------------------
