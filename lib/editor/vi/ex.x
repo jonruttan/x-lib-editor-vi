@@ -9,13 +9,11 @@
 ; / ? n N, and the colon commands with their addresses, each busybox's
 ; (editors/vi.c).  A search is for text, not a regular expression, as
 ; busybox's is with FEATURE_VI_REGEX_SEARCH off: libc's memmem finds it.  The
-; last search is kept as busybox keeps it, its direction's byte first.
+; last search is the run's Search, editor/vi/search.
 
 ; --- searching --------------------------------------------------------------
 
 (module editor/vi/editor)
-
-(def %vi-last-search-pattern "")
 
 ; busybox's char_search: where PAT next starts from P going DIR (1 or -1),
 ; through the whole text or, when LIMITED?, the next line only; -1 when it
@@ -64,29 +62,18 @@
     (def q (%vi-get-input-line (bytes->str (list c))))
     (match
       ((= (byte-len q) 0) ())
-      ((= (byte-len q) 1)
-        (do (if (= (byte-len %vi-last-search-pattern) 0) ()
-              (set! %vi-last-search-pattern
-                (string-append q (vi-bsub %vi-last-search-pattern 1
-                                    (vi- (byte-len %vi-last-search-pattern) 1)))))
-            (%vi-search-again 1)))
-      (#t (do (set! %vi-last-search-pattern q) (%vi-search-again 1))))))
+      ((= (byte-len q) 1) (do (%vi-search turn! q) (%vi-search-again 1)))
+      (#t (do (%vi-search pattern! q) (%vi-search-again 1))))))
 
 ; n and N: the last search again, the same way or the other; COUNT times, and
 ; round from the far end of the text when it runs off one end
 (def %vi-search-again
   (fn (_ same)
-    (def fwd (= (%vi-byte-of %vi-last-search-pattern 0) #\/))
+    (def fwd (%vi-search forward?))
     (def dir (if (= same 1) (if fwd 1 -1) (if fwd -1 1)))
-    (if (vi< (byte-len %vi-last-search-pattern) 2)
-      (%vi-status-line-bold! "No previous search")
-      (%vi-search-count dir (%vi-pattern-text)))))
-
-; the last search's text, without its direction
-(def %vi-pattern-text
-  (fn (_)
-    (def n (byte-len %vi-last-search-pattern))
-    (if (vi< n 2) "" (vi-bsub %vi-last-search-pattern 1 (vi- n 1)))))
+    (if (%vi-search set?)
+      (%vi-search-count dir (%vi-search text))
+      (%vi-status-line-bold! "No previous search"))))
 
 ; the Nth of a colon command's parts
 (def %vi-part
@@ -198,9 +185,9 @@
   (fn (_ walk ts next text c sign)
     (def n (byte-len text))
     (def body (if (if (vi< 1 n) (= (byte-at text (vi- n 1)) c) #f) (vi- n 1) n))
-    (if (= body 1) () (set! %vi-last-search-pattern (vi-bsub text 0 body)))
+    (if (= body 1) () (%vi-search pattern! (vi-bsub text 0 body)))
     (def dir (if (= c #\/) 1 -1))
-    (def pat (%vi-pattern-text))
+    (def pat (%vi-search text))
     (def from (if (= c #\/) (%vi-next-line %vi-dot) (%vi-begin-line %vi-dot)))
     (def found (%vi-address-find from pat dir))
     (if (vi< found 0)
@@ -593,11 +580,11 @@
     (def g? (if (vi< fl (byte-len buf)) (= (%vi-byte-of buf (vi+ fl 1)) #\g) #f))
     (match
       ((vi< 0 (byte-len find))
-        (do (set! %vi-last-search-pattern (string-append "/" find))
+        (do (%vi-search pattern! (string-append "/" find))
             (%vi-substitute-lines got? range? b e q find repl g?)))
-      ((vi< (byte-len %vi-last-search-pattern) 2) (%vi-status-line-bold! "No previous search"))
+      ((not (%vi-search set?)) (%vi-status-line-bold! "No previous search"))
       (#t (%vi-substitute-lines got? range? b e q
-            (%vi-pattern-text)
+            (%vi-search text)
             repl g?)))))
 
 (def %vi-substitute-lines

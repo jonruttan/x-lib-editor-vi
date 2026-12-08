@@ -131,37 +131,34 @@
 
 ; --- characters on the line -------------------------------------------------
 
-(def %vi-last-search-char 0)
-(def %vi-last-search-cmd 0)
-
 ; f F t T: the next or last C on the line, or next to it
 (def %vi-cmd-find
   (fn (_ cmd)
-    (set! %vi-last-search-char (%vi-get-one-char))
-    (set! %vi-last-search-cmd cmd)
+    (%vi-search found! cmd (%vi-get-one-char))
     (%vi-dot-to-char cmd)))
 
 ; ; and , -- the last search again, or the other way
 (def %vi-cmd-refind
   (fn (_ c)
-    (%vi-dot-to-char
-      (if (= c #\,) (%vi^ %vi-last-search-cmd 32) %vi-last-search-cmd))))
+    (def cmd (%vi-search cmd))
+    (%vi-dot-to-char (if (= c #\,) (%vi^ cmd 32) cmd))))
 (def %vi^ (prim-ref (lit int) (lit ^)))
 
 ; busybox's dot_to_char: COUNT times to the searched-for byte, never past the
 ; line; t stops before it and T after
 (def %vi-dot-to-char
   (fn (_ cmd)
-    (if (= %vi-last-search-char 0) ()
-      (%vi-to-char-from %vi-dot (if (vi< cmd #\a) -1 1) cmd))))
+    (def c (%vi-search char))
+    (if (= c 0) ()
+      (%vi-to-char-from %vi-dot (if (vi< cmd #\a) -1 1) cmd (vi& c 255)))))
 
 (def %vi-to-char-from
-  (fn (_ q dir cmd)
-    (def found (%vi-char-scan (vi+ q dir) dir))
+  (fn (_ q dir cmd b)
+    (def found (%vi-char-scan (vi+ q dir) dir b))
     (match
       ((null? found) (do (set! %vi-cmdcnt 0) (%vi-indicate-error)))
       ((vi< 1 %vi-cmdcnt)
-        (do (set! %vi-cmdcnt (vi- %vi-cmdcnt 1)) (%vi-to-char-from found dir cmd)))
+        (do (set! %vi-cmdcnt (vi- %vi-cmdcnt 1)) (%vi-to-char-from found dir cmd b)))
       (#t (do (set! %vi-cmdcnt 0) (set! %vi-dot found) (%vi-to-char-land cmd))))))
 
 (def %vi-to-char-land
@@ -171,15 +168,15 @@
       ((= cmd #\T) (%vi-dot-right!))
       (#t ()))))
 
-; the next Q going DIR that holds the searched-for byte, or nil at the edge of
-; the text or of the line
+; the next Q going DIR that holds the byte B, or nil at the edge of the text
+; or of the line
 (def %vi-char-scan
-  (fn (self q dir)
+  (fn (self q dir b)
     (match
       ((if (vi< dir 0) (vi< q 0) (vi< (vi- %vi-end 1) q)) ())
       ((= (%vi-byte q) #\newline) ())
-      ((= (%vi-byte q) (vi& %vi-last-search-char 255)) q)
-      (#t (self (vi+ q dir) dir)))))
+      ((= (%vi-byte q) b) q)
+      (#t (self (vi+ q dir) dir b)))))
 
 ; --- lines ------------------------------------------------------------------
 

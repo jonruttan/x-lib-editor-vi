@@ -44,6 +44,7 @@
 (import editor/vi/options Options)
 (import editor/vi/registers Registers)
 (import editor/vi/marks Marks)
+(import editor/vi/search Search)
 
 ; --- the platform's calls, under the names the editor uses ---------------------
 
@@ -1085,6 +1086,9 @@
 ; the run's marks, editor/vi/marks; made anew as each file is read
 (def %vi-marks Marks)
 
+; the run's last search, editor/vi/search; made as the run starts
+(def %vi-search Search)
+
 ; busybox's text_yank: P through Q copied into register DEST, as a C string
 (def %vi-text-yank!
   (fn (_ p q dest type)
@@ -1622,9 +1626,7 @@
     (set! %vi-offset 0)
     (set! %vi-old-offset 0)
     (set! %vi-rstart 0)
-    (set! %vi-last-search-char 0)
-    (set! %vi-last-search-cmd 0)
-    (set! %vi-last-search-pattern "")
+    (set! %vi-search (Search make))
     (set! %vi-filename ())
     (set! %vi-alt-filename ())
     (%vi-options-init!)
