@@ -36,7 +36,10 @@
 ; The grammar :set syntax=NAME named for the file being edited, nil for none:
 ; the name holds for that file alone, so another file :e reads finds its own.
 (def %vi-grammar-chosen
-  (fn (_) (if (eq? %vi-grammar-set-for %vi-filename) %vi-grammar-set ())))
+  (fn (_) (%vi-grammar-chosen-for (%vi-files name))))
+
+(def %vi-grammar-chosen-for
+  (fn (_ name) (if (eq? %vi-grammar-set-for name) %vi-grammar-set ())))
 
 ; A run starts in the theme the user's theme file names, whatever an earlier
 ; run set with :set theme=NAME.
@@ -65,13 +68,17 @@
 ; its first and last lines, where a modeline or a #! line is
 (def %vi-syntax
   (fn (_)
+    (if (%vi-opt? %vi-sy) (%vi-syntax-for (%vi-files name)) ())))
+
+(def %vi-syntax-for
+  (fn (_ name)
+    (def chosen (%vi-grammar-chosen-for name))
     (match
-      ((not (%vi-opt? %vi-sy)) ())
-      ((not (null? (%vi-grammar-chosen))) (%vi-grammar-chosen))
-      ((null? %vi-filename) ())
-      ((eq? %vi-filename %vi-grammar-name) %vi-grammar)
-      (#t (do (set! %vi-grammar-name %vi-filename)
-              (set! %vi-grammar (Syntax for-file %vi-filename (%vi-text-ends)))
+      ((not (null? chosen)) chosen)
+      ((null? name) ())
+      ((eq? name %vi-grammar-name) %vi-grammar)
+      (#t (do (set! %vi-grammar-name name)
+              (set! %vi-grammar (Syntax for-file name (%vi-text-ends)))
               %vi-grammar)))))
 
 ; The text's first five lines and its last five, all of it when they meet:

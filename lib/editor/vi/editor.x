@@ -45,6 +45,7 @@
 (import editor/vi/registers Registers)
 (import editor/vi/marks Marks)
 (import editor/vi/search Search)
+(import editor/vi/files Files)
 
 ; --- the platform's calls, under the names the editor uses ---------------------
 
@@ -213,10 +214,6 @@
 (def %vi-cmdcnt 0)
 (def %vi-cmd-error #f)
 (def %vi-editing 0)
-(def %vi-readonly 0)         ; busybox's readonly_mode: 1 a file read-only, 2 -R; never cleared
-(def %vi-filename ())
-(def %vi-files ())
-(def %vi-optind 0)
 (def %vi-status "")         ; a message waiting for the bottom line
 (def %vi-have-status 0)     ; 1 when one is waiting, 2 in reverse video
 (def %vi-last-status ())    ; the status line's bufsum, nil to draw it again
@@ -715,8 +712,7 @@
     (def s
       (string-append
         (vi-bsub "-IR-" (vi% %vi-cmd-mode 4) 1) " "
-        (if (null? %vi-filename) "No file" %vi-filename)
-        (if (= %vi-readonly 0) "" " [Readonly]")
+        (%vi-files label)
         (if (= (%vi-modified) 0) "" " [Modified]")
         " " (%vi-num->str (if (vi< 0 tot) cur 0))
         "/" (%vi-num->str (if (vi< 0 tot) tot 0))
@@ -1089,6 +1085,9 @@
 ; the run's last search, editor/vi/search; made as the run starts
 (def %vi-search Search)
 
+; the run's files and their names, editor/vi/files; made as the run starts
+(def %vi-files Files)
+
 ; busybox's text_yank: P through Q copied into register DEST, as a C string
 (def %vi-text-yank!
   (fn (_ p q dest type)
@@ -1410,12 +1409,12 @@
   (fn (_)
     (def c (%vi-get-one-char))
     (match
-      ((= c #\Q) (do (set! %vi-editing 0) (set! %vi-optind (length %vi-files))))
+      ((= c #\Q) (do (set! %vi-editing 0) (%vi-files last!)))
       ((if (= c #\Z) #f #t) (%vi-indicate-error))
       ((= (%vi-modified) 0) (%vi-zz-ends))
-      ((if (= %vi-readonly 0) #f (if (null? %vi-filename) #f #t))
-        (%vi-status-line-bold! (string-append "'" %vi-filename "' is read only")))
-      (#t (%vi-zz-written (%vi-file-write %vi-filename 0 %vi-end))))))
+      ((if (%vi-files read-only?) (if (null? (%vi-files name)) #f #t) #f)
+        (%vi-status-line-bold! (string-append "'" (%vi-files name) "' is read only")))
+      (#t (%vi-zz-written (%vi-file-write (%vi-files name) 0 %vi-end))))))
 
 (def %vi-zz-written
   (fn (_ cnt)
@@ -1426,7 +1425,7 @@
 
 (def %vi-zz-ends
   (fn (_)
-    (def more (vi- (vi- (length %vi-files) %vi-optind) 1))
+    (def more (%vi-files left))
     (if (vi< 0 more)
       (do (%vi-modified! 0)
           (%vi-status-line-bold! (string-append (%vi-num->str more) " more file(s) to edit")))
@@ -1476,7 +1475,7 @@
         (%vi-read-in fd p (Assoc get (lit size) st) name)
         (do (%vi-status-line-bold! (string-append "'" name "' is not a regular file")) -1)))
     (file-close fd)
-    (if (if initial? (%vi-unwritable? name st) #f) (set! %vi-readonly (%vi| %vi-readonly 1)) ())
+    (if (if initial? (%vi-unwritable? name st) #f) (%vi-files read-only! 1) ())
     cnt))
 
 (def %vi-unwritable?
@@ -1497,7 +1496,7 @@
 (def vi-init-text-buffer!
   (fn (_ name)
     (%vi-text-init!)
-    (%vi-update-filename! name)
+    (%vi-files rename! name)
     (def rc (if (null? name) -1 (%vi-file-insert name 0 #t)))
     (if (if (vi< rc 1) #t (if (= (byte-at %vi-text (vi- %vi-end 1)) #\newline) #f #t))
       (%vi-char-insert %vi-end 10 %vi-no-undo)
@@ -1611,7 +1610,7 @@
 ; before it left -- the column j aims for, the registers, the left offset
 (def vi-init-g!
   (fn (_)
-    (set! %vi-optind 0)
+    (set! %vi-files (Files make))
     (%vi-io-make!)
     (set! %vi-out ())
     (set! %vi-status "")
@@ -1627,11 +1626,8 @@
     (set! %vi-old-offset 0)
     (set! %vi-rstart 0)
     (set! %vi-search (Search make))
-    (set! %vi-filename ())
-    (set! %vi-alt-filename ())
     (%vi-options-init!)
     (%vi-undo-init!)
-    (set! %vi-readonly 0)
     (%vi-dot-init!)
     (set! %vi-screen ())
     (set! %vi-drawn-screen ())
@@ -1671,8 +1667,8 @@
   (fn (_ files cmds ro?)
     (%vi-resolve!)
     (vi-init-g!)
-    (if ro? (set! %vi-readonly (%vi| %vi-readonly 2)) ())
-    (set! %vi-files files)
+    (if ro? (%vi-files read-only! 2) ())
+    (%vi-files args! files)
     (set! %vi-initial-cmds cmds)
     (%vi-startup-cmds!)
     (%vi-put (%vi-pane enter))
@@ -1681,11 +1677,11 @@
 
 (def %vi-each-file
   (fn (self)
-    (def ended (%vi-edit-file (if (null? %vi-files) () (List ref %vi-optind %vi-files))))
-    (set! %vi-optind (vi+ %vi-optind 1))
+    (def ended (%vi-edit-file (%vi-files current)))
+    (%vi-files next!)
     (match
       ((not (null? ended)) (%vi-input-ended))
-      ((vi< %vi-optind (length %vi-files)) (self))
+      ((vi< (%vi-files at) (%vi-files count)) (self))
       (#t (do (%vi-put (%vi-pane leave)) (%vi-flush!) 0)))))
 
 (def %vi-input-ended

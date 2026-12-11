@@ -9,7 +9,8 @@
 ; / ? n N, and the colon commands with their addresses, each busybox's
 ; (editors/vi.c).  A search is for text, not a regular expression, as
 ; busybox's is with FEATURE_VI_REGEX_SEARCH off: libc's memmem finds it.  The
-; last search is the run's Search, editor/vi/search.
+; last search is the run's Search, editor/vi/search, and the file names and
+; the files left to edit are its Files, editor/vi/files.
 
 ; --- searching --------------------------------------------------------------
 
@@ -388,30 +389,30 @@
 (def %vi-colon-quit
   (fn (_ cmd force?)
     (def c (%vi-byte-of cmd 0))
-    (def more (vi- (vi- (length %vi-files) %vi-optind) 1))
+    (def more (%vi-files left))
     (match
-      (force? (do (if (= c #\q) (set! %vi-optind (length %vi-files)) ()) (set! %vi-editing 0)))
+      (force? (do (if (= c #\q) (%vi-files last!) ()) (set! %vi-editing 0)))
       ((vi< 0 (%vi-modified))
         (%vi-status-line-bold! (string-append "No write since last change (:" cmd "! overrides)")))
       ((if (= c #\q) (vi< 0 more) #f)
         (%vi-status-line-bold! (string-append (%vi-num->str more) " more file(s) to edit")))
       ((if (= c #\n) (vi< more 1) #f) (%vi-status-line-bold! "No more files to edit"))
-      ((if (= c #\p) (vi< %vi-optind 1) #f) (%vi-status-line-bold! "No previous files to edit"))
-      (#t (do (if (= c #\p) (set! %vi-optind (vi- %vi-optind 2)) ()) (set! %vi-editing 0))))))
+      ((if (= c #\p) (vi< (%vi-files at) 1) #f) (%vi-status-line-bold! "No previous files to edit"))
+      (#t (do (if (= c #\p) (%vi-files back!) ()) (set! %vi-editing 0))))))
 
 ; :rew -- back to the first file
 (def %vi-colon-rewind
   (fn (_ cmd force?)
     (if (if (vi< 0 (%vi-modified)) (if force? #f #t) #f)
       (%vi-status-line-bold! (string-append "No write since last change (:" cmd "! overrides)"))
-      (do (set! %vi-optind -1) (set! %vi-editing 0)))))
+      (do (%vi-files rewind!) (set! %vi-editing 0)))))
 
 ; :f -- the file's status again, or a new name for it
 (def %vi-colon-file
   (fn (_ args e)
     (match
       ((vi< -1 e) (%vi-status-line-bold! "No address allowed on this command"))
-      ((vi< 0 (byte-len args)) (%vi-expanded args %vi-update-filename!))
+      ((vi< 0 (byte-len args)) (%vi-expanded args (fn (_ name) (%vi-files rename! name))))
       (#t (set! %vi-last-status ())))))
 
 ; busybox's expand_args: % the file's name, # the one before, \ the next byte
@@ -427,8 +428,8 @@
     (def c (%vi-byte-of s i))
     (match
       ((if (vi< i (byte-len s)) #f #t) (%str-concat (reverse acc)))
-      ((= c #\%) (%vi-expand-name self s i acc %vi-filename))
-      ((= c #\#) (%vi-expand-name self s i acc %vi-alt-filename))
+      ((= c #\%) (%vi-expand-name self s i acc (%vi-files name)))
+      ((= c #\#) (%vi-expand-name self s i acc (%vi-files alt)))
       ((if (= c #\\) (vi< (vi+ i 1) (byte-len s)) #f)
         (self s (vi+ i 3)
           (pair (vi-bsub s (vi+ i 1) (vi-min 2 (vi- (byte-len s) (vi+ i 1)))) acc)))
@@ -438,22 +439,6 @@
   (fn (_ walk s i acc name)
     (if (null? name) () (walk s (vi+ i 1) (pair name acc)))))
 
-; the file names: the one edited and the one before it
-(def %vi-alt-filename ())
-
-; busybox's update_filename: a new name for the file, the old one kept as #
-(def %vi-update-filename!
-  (fn (_ name)
-    (if (null? name) ()
-      (if (if (null? %vi-filename) #t (if (string=? name %vi-filename) #f #t))
-        (do (set! %vi-alt-filename %vi-filename) (set! %vi-filename name))
-        ()))))
-
-; busybox's init_filename: a name given to :w or :r names the file when it had
-; none, and is # otherwise
-(def %vi-init-filename!
-  (fn (_ name)
-    (if (null? %vi-filename) (set! %vi-filename name) (set! %vi-alt-filename name))))
 
 ; :e -- another file, or this one read again
 (def %vi-colon-edit
@@ -462,8 +447,8 @@
       ((if (vi< 0 (%vi-modified)) (if force? #f #t) #f)
         (%vi-status-line-bold! (string-append "No write since last change (:" cmd "! overrides)")))
       ((vi< 0 (byte-len args)) (%vi-expanded args %vi-edit-name))
-      ((null? %vi-filename) (%vi-status-line-bold! "No current filename"))
-      (#t (%vi-edit-name %vi-filename)))))
+      ((null? (%vi-files name)) (%vi-status-line-bold! "No current filename"))
+      (#t (%vi-edit-name (%vi-files name))))))
 
 (def %vi-edit-name
   (fn (_ name)
@@ -474,7 +459,7 @@
     (%vi-status-line!
       (%str-concat
         (list "'" name "'" (if (vi< size 0) " [New file]" "")
-              (if (= %vi-readonly 0) "" " [Readonly]")
+              (if (%vi-files read-only?) " [Readonly]" "")
               " " (%vi-num->str (%vi-count-lines 0 (vi- %vi-end 1))) "L, "
               (%vi-num->str %vi-end) "C")))))
 
@@ -483,9 +468,9 @@
   (fn (_ args e got?)
     (match
       ((vi< 0 (byte-len args))
-        (%vi-expanded args (fn (_ name) (%vi-init-filename! name) (%vi-read-name name e got?))))
-      ((null? %vi-filename) (%vi-status-line-bold! "No current filename"))
-      (#t (%vi-read-name %vi-filename e got?)))))
+        (%vi-expanded args (fn (_ name) (%vi-files name! name) (%vi-read-name name e got?))))
+      ((null? (%vi-files name)) (%vi-status-line-bold! "No current filename"))
+      (#t (%vi-read-name (%vi-files name) e got?)))))
 
 (def %vi-read-name
   (fn (_ name e got?)
@@ -496,7 +481,7 @@
     (if (vi< size 0) ()
       (do (%vi-status-line!
             (%str-concat
-              (list "'" name "'" (if (= %vi-readonly 0) "" " [Readonly]")
+              (list "'" name "'" (if (%vi-files read-only?) " [Readonly]" "")
                     " " (%vi-num->str (%vi-count-lines q (vi+ q (vi- size 1)))) "L, "
                     (%vi-num->str size) "C")))
           (set! %vi-dot (%vi-find-line num))))))
@@ -509,19 +494,20 @@
     (match
       ((vi< 0 (byte-len args))
         (%vi-expanded args (fn (_ name) (%vi-write-named cmd name force? q r))))
-      ((match ((= %vi-readonly 0) #f) (force? #f) (#t (if (null? %vi-filename) #f #t)))
-        (%vi-status-line-bold! (string-append "'" %vi-filename "' is read only")))
-      (#t (%vi-write-to cmd %vi-filename force? q r)))))
+      ((match ((not (%vi-files read-only?)) #f) (force? #f) (#t (if (null? (%vi-files name)) #f #t)))
+        (%vi-status-line-bold! (string-append "'" (%vi-files name) "' is read only")))
+      (#t (%vi-write-to cmd (%vi-files name) force? q r)))))
 
 (def %vi-write-named
   (fn (_ cmd name force? q r)
     (if (if force? #f (%vi-other-file? name))
       (%vi-status-line-bold! "File exists (:w! overrides)")
-      (do (%vi-init-filename! name) (%vi-write-to cmd name force? q r)))))
+      (do (%vi-files name! name) (%vi-write-to cmd name force? q r)))))
 
 (def %vi-other-file?
   (fn (_ name)
-    (if (if (null? %vi-filename) #f (string=? %vi-filename name)) #f
+    (def n (%vi-files name))
+    (if (if (null? n) #f (string=? n name)) #f
       (file-exists? name))))
 
 (def %vi-write-to
@@ -550,14 +536,14 @@
 (def %vi-written-ends
   (fn (_ cmd force?)
     (def c1 (%vi-byte-of cmd 1))
-    (def more (vi- (vi- (length %vi-files) %vi-optind) 1))
+    (def more (%vi-files left))
     (match
       ((= c1 #\n) (set! %vi-editing 0))
       ((if (= (%vi-byte-of cmd 0) #\x) #t (= c1 #\q))
         (match
           ((if (vi< 0 more) (if force? #f #t) #f)
             (%vi-status-line-bold! (string-append (%vi-num->str more) " more file(s) to edit")))
-          (#t (do (if (vi< 0 more) (set! %vi-optind (length %vi-files)) ())
+          (#t (do (if (vi< 0 more) (%vi-files last!) ())
                   (set! %vi-editing 0)))))
       (#t ()))))
 
