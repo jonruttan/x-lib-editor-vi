@@ -131,7 +131,7 @@
     (match
       ((if (vi< eq 0) #f (if no #t (null? g))) (%vi-bad-option word))
       (#t (do (set! %vi-grammar-set g)
-              (set! %vi-grammar-set-for %vi-filename)
+              (set! %vi-grammar-set-for (%vi-files name))
               (if no (%vi-opts off! %vi-sy) (%vi-opts on! %vi-sy)))))))
 
 ; the number at I of S as busybox's bb_strtou reads it: a digit or a letter
