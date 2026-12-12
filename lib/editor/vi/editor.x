@@ -35,7 +35,7 @@
 (import x/sys/file)
 (import x/sys/opts)
 (import x/repl/term)
-(import editor/buffer Buffer buffer-find-newline buffer-newlines buffer-begin-line
+(import editor/buffer buffer-find-newline buffer-newlines buffer-begin-line
   buffer-end-line buffer-next-line buffer-prev-line buffer-next-lines buffer-prev-lines
   buffer-count-lines buffer-plain-end buffer-lines-before)
 (import editor/undo Undo)
@@ -46,6 +46,7 @@
 (import editor/vi/marks Marks)
 (import editor/vi/search Search)
 (import editor/vi/files Files)
+(import editor/vi/text Text)
 
 ; --- the platform's calls, under the names the editor uses ---------------------
 
@@ -193,11 +194,9 @@
 
 ; --- the editor's state, busybox's globals ----------------------------------
 
-; the text, an editor/buffer Buffer, and its undo, an editor/undo Undo, both
-; made at the start of each run: a Buffer holds its block's address, which a
-; state image can not carry.  Until then each holds its class.
-(def %vi-buf Buffer)
-(def %vi-u Undo)
+; the run's text and its undo, editor/vi/text; made as each run starts, a
+; Buffer holding its block's address, which a state image can not carry
+(def %vi-txt Text)
 (def %vi-text "")           ; the buffer's block, read a byte at a time
 (def %vi-end 0)             ; the bytes of text in it
 (def %vi-dot 0)             ; the cursor
@@ -223,42 +222,43 @@
 
 ; --- the text ---------------------------------------------------------------
 
-; The text is the Buffer's.  A send to a Buffer or an Undo costs hundreds of
-; objects, and the redraw reads the text, its newlines and the change count on
-; every key, so vi keeps them: the Buffer's view is taken again after each
-; change made through it, and the change count is what each push answers.
-; The line walks are the Buffer's functions, called on the kept view.
+; The text is the run's Text.  A send costs hundreds of objects, and the
+; redraw reads the text, its newlines and the change count on every key, so
+; vi keeps them: each change answers the view taken after it, the change
+; count with it, and each push answers the count.  A byte typed and a string
+; put in are one send each, recorded and put in together.  The line walks are
+; the Buffer's functions, called on the kept view.
 (def %vi-taddr 0)
 (def %vi-version 0)         ; the Buffer's change count, which the redraw asks every key
 (def %vi-nls 0)             ; the text's newlines
-(def %vi-sync!
-  (fn (_)
-    (def v (%vi-buf view))
+(def %vi-mod 0)             ; the Undo's change count
+(def %vi-sync! (fn (_) (%vi-take! (%vi-txt view))))
+(def %vi-take!
+  (fn (_ v)
     (set! %vi-text (first v))
     (set! %vi-taddr (first (rest v)))
     (set! %vi-end (first (rest (rest v))))
     (set! %vi-version (first (rest (rest (rest v)))))
-    (set! %vi-nls (first (rest (rest (rest (rest v))))))))
+    (set! %vi-nls (first (rest (rest (rest (rest v))))))
+    (set! %vi-mod (first (rest (rest (rest (rest (rest v)))))))))
 
 (def %vi-text-init!
   (fn (_)
-    (%vi-buf clear!)
-    (%vi-sync!)
+    (%vi-take! (%vi-txt clear!))
     (set! %vi-dot 0)
     (set! %vi-screenbegin 0)))
 
 (def %vi-text-version (fn (_) %vi-version))
-(def %vi-mod 0)             ; the Undo's change count
 (def %vi-modified (fn (_) %vi-mod))
-(def %vi-modified! (fn (_ n) (set! %vi-mod n) (%vi-u modified! n)))
+(def %vi-modified! (fn (_ n) (set! %vi-mod n) (%vi-txt modified! n)))
 
 ; busybox's text_hole_make: SIZE bytes of spaces opened at P
 (def %vi-hole-make!
-  (fn (_ p size) (%vi-buf open! p size) (%vi-sync!)))
+  (fn (_ p size) (%vi-take! (%vi-txt open! p size))))
 
 ; one byte of the text replaced, the newline count kept
 (def %vi-byte-set!
-  (fn (_ p b) (%vi-buf byte-set! p b) (%vi-sync!)))
+  (fn (_ p b) (%vi-take! (%vi-txt byte-set! p b))))
 
 ; busybox's text_hole_delete: P through Q, both kept, answering where the text
 ; after them now starts; UNDO says how it may be undone.  The count drops by
@@ -266,14 +266,14 @@
 (def %vi-hole-delete!
   (fn (_ p q undo)
     (%vi-undo-push-delete! p (vi+ (vi- q p) 1) undo)
-    (if (%vi-buf closes? p q) () (%vi-modified! (vi- %vi-mod 1)))
-    (def at (%vi-buf delete! p q))
+    (if (%vi-txt closes? p q) () (%vi-modified! (vi- %vi-mod 1)))
+    (def at (%vi-txt delete! p q))
     (%vi-sync!)
     at))
 
 ; the byte C put in at P, as busybox's stupid_insert: its caller records it
 (def %vi-byte-insert!
-  (fn (_ p c) (%vi-buf insert-byte! p c) (%vi-sync!)))
+  (fn (_ p c) (%vi-take! (%vi-txt insert-byte! p c))))
 
 ; --- lines ------------------------------------------------------------------
 
@@ -288,8 +288,9 @@
 (def %vi-next-lines (fn (_ p n) (buffer-next-lines %vi-text %vi-taddr %vi-end p n)))
 (def %vi-prev-lines (fn (_ p n) (buffer-prev-lines %vi-text %vi-taddr p n)))
 (def %vi-count-lines (fn (_ start stop) (buffer-count-lines %vi-taddr %vi-end start stop)))
-; the newlines before P, counted from the place asked last; the Buffer is
-; asked only once the text has changed since
+; the newlines before P, counted from the place asked last on the kept view;
+; the status line asks on every key, so the Text is asked only once the text
+; has changed since
 (def %vi-lc-version -1)
 (def %vi-lc-pos 0)
 (def %vi-lc-n 0)
@@ -298,12 +299,12 @@
     (def k
       (if (= %vi-lc-version %vi-version)
         (buffer-lines-before %vi-taddr %vi-lc-pos %vi-lc-n p)
-        (%vi-buf lines-before p)))
+        (%vi-txt lines-before p)))
     (set! %vi-lc-version %vi-version)
     (set! %vi-lc-pos p)
     (set! %vi-lc-n k)
     k))
-(def %vi-find-line (fn (_ li) (%vi-buf find-line li)))
+(def %vi-find-line (fn (_ li) (%vi-txt find-line li)))
 
 
 (def %vi-end-screen
@@ -1015,8 +1016,8 @@
 (def %vi-insert-byte
   (fn (_ p c undo)
     (if (= c #\newline) (%vi-undo-queue-commit!) ())
-    (%vi-undo-push-insert! p 1 undo)
-    (%vi-byte-insert! p c)
+    (if (= undo %vi-allow-undo-queued) (set! %vi-queued #t) ())
+    (%vi-take! (%vi-txt typed! p c undo))
     (%vi-after-insert (vi+ p 1) c undo)))
 
 (def %vi-insert-literal
@@ -1454,7 +1455,7 @@
     n))
 
 (def %vi-write-all
-  (fn (_ fd at left done) (vi+ done (%vi-buf write-to fd at (vi+ at left)))))
+  (fn (_ fd at left done) (vi+ done (%vi-txt write-to fd at (vi+ at left)))))
 
 ; busybox's file_insert: NAME's bytes put in at P; answers the count read, or
 ; -1 when it could not be opened.  The first file read is read-only when it
@@ -1485,7 +1486,7 @@
 
 (def %vi-read-in
   (fn (_ fd p size name)
-    (def cnt (%vi-buf read! fd p size))
+    (def cnt (%vi-txt read! fd p size))
     (%vi-sync!)
     (if (vi< cnt size)
       (%vi-status-line-bold! (string-append "can't read '" name "'"))

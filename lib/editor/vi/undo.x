@@ -39,8 +39,7 @@
 ; busybox's vi_main: the text and its undo, once a run
 (def %vi-undo-init!
   (fn (_)
-    (set! %vi-buf (Buffer make))
-    (set! %vi-u (Undo make %vi-buf))
+    (set! %vi-txt (Text make))
     (set! %vi-mod 0)
     (set! %vi-queued #f)
     (set! %vi-lc-version -1)
@@ -50,23 +49,23 @@
 ; every motion key, so it is sent only when something was queued since the
 ; last one.
 (def %vi-queued #f)
-(def %vi-undo-flush! (fn (_) (%vi-u flush!)))
+(def %vi-undo-flush! (fn (_) (%vi-txt flush!)))
 (def %vi-undo-push!
   (fn (_ src len type)
     (if (if (= type %vi-u-ins-queued) #t (= type %vi-u-del-queued)) (set! %vi-queued #t) ())
-    (set! %vi-mod (%vi-u push! src len type))))
+    (set! %vi-mod (%vi-txt push! src len type))))
 (def %vi-undo-push-insert!
   (fn (_ p len undo)
     (if (= undo %vi-allow-undo-queued) (set! %vi-queued #t) ())
-    (set! %vi-mod (%vi-u push-insert! p len undo))))
+    (set! %vi-mod (%vi-txt push-insert! p len undo))))
 (def %vi-undo-push-delete!
   (fn (_ p len undo)
     (if (= undo %vi-allow-undo-queued) (set! %vi-queued #t) ())
-    (set! %vi-mod (%vi-u push-delete! p len undo))))
+    (set! %vi-mod (%vi-txt push-delete! p len undo))))
 (def %vi-undo-queue-commit!
   (fn (_)
     (if %vi-queued
-      (do (set! %vi-queued #f) (set! %vi-mod (%vi-u commit!)))
+      (do (set! %vi-queued #f) (set! %vi-mod (%vi-txt commit!)))
       ())))
 
 ; --- u ----------------------------------------------------------------------
@@ -77,9 +76,8 @@
 ; it, says so.
 (def %vi-undo-pop!
   (fn (_)
-    (def done (%vi-u pop!))
+    (def done (%vi-txt pop!))
     (set! %vi-queued #f)
-    (set! %vi-mod (%vi-u modified))
     (%vi-sync!)
     (List map (fn (_ e) (%vi-undo-told e)) done)
     (if (if (null? done) #t (Undo chained? (first (List last done))))

@@ -43,7 +43,7 @@
     (match
       ((= len 0) from)
       ((%vi-opt? %vi-ic) (%vi-find-text-ic from room pat len))
-      (#t (%vi-buf find from room pat len)))))
+      (#t (%vi-txt find from room pat len)))))
 
 ; the last PAT starting at or after STOP and ending before P
 (def %vi-search-back
