@@ -244,9 +244,8 @@
 ; busybox's string_insert: S put in at P, recorded as UNDO says
 (def %vi-string-insert!
   (fn (_ p s undo)
-    (%vi-undo-push-insert! p (byte-len s) undo)
-    (%vi-buf insert! p s)
-    (%vi-sync!)))
+    (if (= undo %vi-allow-undo-queued) (set! %vi-queued #t) ())
+    (%vi-take! (%vi-txt inserted! p s undo))))
 
 ; "x: the register the next command yanks into or puts from
 (def %vi-cmd-name-reg

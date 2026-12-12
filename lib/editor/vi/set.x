@@ -178,8 +178,8 @@
 ; the text is given one after it for the call.
 (def %vi-find-text-ic
   (fn (self from room pat len)
-    (def at (%vi-buf find-any-case from pat))
-    (def nul (if (vi< at 0) (%vi-buf find-nul from room) -1))
+    (def at (%vi-txt find-any-case from pat))
+    (def nul (if (vi< at 0) (%vi-txt find-nul from room) -1))
     (match
       ((vi< -1 at) (if (vi< (vi+ from room) (vi+ at len)) -1 at))
       ((vi< nul 0) -1)
