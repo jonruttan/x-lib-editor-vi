@@ -117,7 +117,7 @@ types the bursts, and shows what came of them.
                 (string-append f " (no newline)\n"))
               "--\n"
               (%str-concat (List map (fn (_ r) (string-append "|" (vi-trim r) "\n")) (vi-state (lit %vi-screen))))
-              "status " (vi-trim (vi-state (lit %vi-bottom))) "\n"
+              "status " (vi-trim ((vi-state (lit %vi-stat)) bottom)) "\n"
               "cursor " (cu-int->str (vi-state (lit %vi-crow))) " " (cu-int->str (vi-state (lit %vi-ccol)))
               " bells " (cu-int->str (vi-bells (vi-state (lit %vi-drawn)) 0))
               (vi-flashes-shown (vi-flashes (vi-state (lit %vi-drawn)) 0)) "\n")))))

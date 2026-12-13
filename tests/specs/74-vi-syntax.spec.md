@@ -61,7 +61,7 @@ counts the SGR sequences drawn that are not resets.
               (vi-state (lit %vi-screen))))
           (if (null? cells) "no cells\n"
             (%str-concat (List map (fn (_ c) (string-append ":" (vi-trim c) "\n")) cells)))
-          "status " (vi-trim (vi-state (lit %vi-bottom))) "\n"
+          "status " (vi-trim ((vi-state (lit %vi-stat)) bottom)) "\n"
           "colours " (cu-int->str (List fold (fn (_ n d) (vi-sgrs-in d 0 n)) 0 (vi-state (lit %vi-drawn)))) "\n")))))
 (display "made")
 ```

@@ -413,7 +413,7 @@
     (match
       ((vi< -1 e) (%vi-status-line-bold! "No address allowed on this command"))
       ((vi< 0 (byte-len args)) (%vi-expanded args (fn (_ name) (%vi-files rename! name))))
-      (#t (set! %vi-last-status ())))))
+      (#t (%vi-stat stale!)))))
 
 ; busybox's expand_args: % the file's name, # the one before, \ the next byte
 ; as itself -- and the byte after that as itself too, since busybox's loop
