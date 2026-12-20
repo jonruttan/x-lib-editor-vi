@@ -48,6 +48,7 @@
 (import editor/vi/files Files)
 (import editor/vi/text Text)
 (import editor/vi/status Status status-due)
+(import editor/vi/repeat Repeat repeat-next repeat-keep repeat-quiet?)
 
 ; --- the platform's calls, under the names the editor uses ---------------------
 
@@ -842,7 +843,7 @@
 ; read, and kept for . while a command that changes the text is typed
 (def %vi-get-one-char
   (fn (_)
-    (def q (if %vi-adding2q () (%vi-ioq-next!)))
+    (def q (repeat-next %vi-reps-cells))
     (if (null? q) (%vi-read-one-char) q)))
 
 (def %vi-read-one-char
@@ -850,8 +851,7 @@
     (def c (%vi-read-key))
     (match
       ((null? c) (Err raise (lit vi-eof) "vi: can't read user input" ()))
-      (%vi-adding2q (do (%vi-lmc-keep! c) c))
-      (#t c))))
+      (#t (repeat-keep %vi-reps-cells c)))))
 
 ; busybox's SIGWINCH and SIGTSTP handlers, run while a key is waited for,
 ; which is where vi spends its time.  ^C is SIGINT, which the engine turns
@@ -1503,8 +1503,7 @@
     (set! %vi-crow 0)
     (set! %vi-ccol 0)
     (%vi-reset!)
-    (set! %vi-ioq ())
-    (set! %vi-adding2q #f)
+    (%vi-reps clear!)
     (%vi-initial-cmds-run!)
     (%vi-redraw! #f)
     (def end (%vi-keys ()))
@@ -1576,8 +1575,7 @@
     (set! %vi-screenbegin 0)
     (set! %vi-dot 0)
     (%vi-reset!)
-    (set! %vi-ioq ())
-    (set! %vi-adding2q #f)
+    (%vi-reps clear!)
     (%vi-redraw! #f)
     ()))
 

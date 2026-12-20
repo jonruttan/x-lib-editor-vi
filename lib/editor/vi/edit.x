@@ -407,4 +407,4 @@
 ; busybox's end_cmd_q: the register named for a command reverts to the
 ; default when the command is done
 (def %vi-end-cmd-q!
-  (fn (_) (%vi-regs unname!) (set! %vi-adding2q #f)))
+  (fn (_) (%vi-regs unname!) (%vi-reps stop!)))
