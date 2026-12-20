@@ -47,6 +47,7 @@
 (import editor/vi/search Search)
 (import editor/vi/files Files)
 (import editor/vi/text Text)
+(import editor/vi/status Status status-due)
 
 ; --- the platform's calls, under the names the editor uses ---------------------
 
@@ -213,9 +214,6 @@
 (def %vi-cmdcnt 0)
 (def %vi-cmd-error #f)
 (def %vi-editing 0)
-(def %vi-status "")         ; a message waiting for the bottom line
-(def %vi-have-status 0)     ; 1 when one is waiting, 2 in reverse video
-(def %vi-last-status ())    ; the status line's bufsum, nil to draw it again
 (def %vi-screen ())         ; the text rows as last drawn, top first
 (def %vi-blanks "")         ; spaces enough for a row, sliced for padding
 (def %vi-out ())            ; output not yet written, last first
@@ -690,18 +688,19 @@
   (fn (_ full?)
     (%vi-put (%vi-pane clear))
     (%vi-screen-erase!)
-    (set! %vi-last-status ())
+    (%vi-stat stale!)
     (%vi-refresh! full?)
     (%vi-show-status-line!)))
 
 ; --- the status line --------------------------------------------------------
 
-; a message for the bottom line, plain or in reverse video
-(def %vi-status-line!
-  (fn (_ s) (set! %vi-status s) (set! %vi-have-status 1)))
+; the run's bottom line, editor/vi/status; made as the run starts
+(def %vi-stat Status)
+(def %vi-stat-cells ())       ; its cells, read on every key with no send
 
-(def %vi-status-line-bold!
-  (fn (_ s) (set! %vi-status s) (set! %vi-have-status 2)))
+; a message for the bottom line, plain or in reverse video
+(def %vi-status-line! (fn (_ s) (%vi-stat message! s)))
+(def %vi-status-line-bold! (fn (_ s) (%vi-stat bold! s)))
 
 ; busybox's format_edit_status: the mode, the file, where the cursor is
 (def %vi-edit-status
@@ -725,53 +724,28 @@
 ; busybox's show_status_line: a waiting message, or the edit status when its
 ; checksum changed -- busybox's bufsum, the sum of its bytes, so two statuses
 ; that sum the same, like "15/30 50%" and "11/30 36%", leave the old one up; a
-; message too wide for the line waits for a Return
+; message too wide for the line waits for a Return.  status-due says which, on
+; the Status's cells, with no send.
 (def %vi-show-status-line!
   (fn (_)
-    (def msg? (vi< 0 %vi-have-status))
-    (def s (if msg? %vi-status (%vi-edit-status)))
-    (if (match (msg? #t) ((null? %vi-last-status) #t) (#t (if (= (%vi-bufsum s) %vi-last-status) #f #t)))
-      (%vi-status-drawn! s msg?)
-      ())
+    (def d (status-due %vi-stat-cells %vi-edit-status %vi-columns))
+    (if (null? d) () (%vi-status-drawn! d))
     (%vi-flush!)))
 
-; the sum of S's bytes, kept for the last S summed: the status line is the
-; same text key after key, and a byte loop costs ~80 us
-(def %vi-sum-text "")
-(def %vi-sum-of-text 0)
-(def %vi-bufsum
-  (fn (_ s)
-    (if (string=? s %vi-sum-text) %vi-sum-of-text
-      (do (set! %vi-sum-text s)
-          (set! %vi-sum-of-text (%vi-sum-from s 0 0))
-          %vi-sum-of-text))))
-(def %vi-sum-from
-  (fn (self s i n)
-    (if (vi< i (byte-len s)) (self s (vi+ i 1) (vi+ n (vi& (byte-at s i) 255))) n)))
-
-; the bottom line's text as last drawn, without its video codes
-(def %vi-bottom "")
-
+; D is what Status due answered: the text to draw, or a list of it when it is
+; a message wider than the screen, which waits for a Return.  It is shown
+; once: busybox's redraw shows it again and waits again, for every Return, so
+; its vi never gets back to taking commands.
 (def %vi-status-drawn!
-  (fn (_ s msg?)
-    (set! %vi-last-status (if msg? () (%vi-bufsum s)))
-    (set! %vi-bottom s)
+  (fn (_ d)
     (%vi-bottom-clear)
-    (%vi-put (if (= %vi-have-status 2) (Pane reverse s) s))
-    (if msg? (%vi-status-shown! s) ())
+    (%vi-put (if (pair? d) (first d) d))
+    (if (pair? d) (%vi-hit-return (%vi-stat bottom)) ())
     (%vi-place-cursor %vi-crow %vi-ccol)))
-
-; a message wider than the screen waits for a Return.  It is shown once:
-; busybox's redraw shows it again and waits again, for every Return, so its
-; vi never gets back to taking commands.
-(def %vi-status-shown!
-  (fn (_ s)
-    (set! %vi-have-status 0)
-    (if (vi< (byte-len s) %vi-columns) () (%vi-hit-return s))))
 
 (def %vi-hit-return
   (fn (_ s)
-    (set! %vi-bottom (string-append s "[Hit return to continue]"))
+    (%vi-stat bottom! (string-append s "[Hit return to continue]"))
     (%vi-put (Pane reverse "[Hit return to continue]"))
     (%vi-until-return)
     (%vi-redraw! #t)))
@@ -908,7 +882,7 @@
     (%vi-cooked!)
     (%vi-stop!)
     (%vi-raw!)
-    (set! %vi-last-status ())
+    (%vi-stat stale!)
     (%vi-redraw! #t)
     (%vi-flush!)))
 
@@ -916,11 +890,11 @@
 ; it, ended by Return or Escape; backing up past the prompt ends it empty
 (def %vi-get-input-line
   (fn (_ prompt)
-    (set! %vi-last-status ())
+    (%vi-stat stale!)
     (%vi-bottom-clear)
     (%vi-put prompt)
     (def line (%vi-input-from (reverse (%vi-bytes-of prompt 0))))
-    (set! %vi-bottom line)
+    (%vi-stat bottom! line)
     (%vi-refresh! #f)
     line))
 
@@ -1034,7 +1008,7 @@
     (%vi-undo-queue-commit!)
     (set! %vi-cmdcnt 0)
     (%vi-end-cmd-q!)
-    (set! %vi-last-status ())
+    (%vi-stat stale!)
     (if (if (vi< 0 %vi-dot) (if (= (byte-at %vi-text (vi- p 1)) #\newline) #f #t) #f)
       (vi- p 1)
       p)))
@@ -1253,7 +1227,7 @@
       ((= c #\U) (%vi-cmd-U))
       ((= c #\:) (%vi-colon (%vi-get-input-line ":")))
       ((if (= c (%vi-ctrl #\L)) #t (= c (%vi-ctrl #\R))) (%vi-redraw! #t))
-      ((= c (%vi-ctrl #\G)) (set! %vi-last-status ()))
+      ((= c (%vi-ctrl #\G)) (%vi-stat stale!))
       ((= c #\escape) (%vi-cmd-escape))
       ((= c #\Z) (%vi-cmd-z))
       ((= c #\w) (%vi-cmd-w))
@@ -1403,7 +1377,7 @@
     (set! %vi-cmd-mode 0)
     (%vi-undo-queue-commit!)
     (%vi-end-cmd-q!)
-    (set! %vi-last-status ())))
+    (%vi-stat stale!)))
 
 ; ZZ writes a changed file and ends, unless files are left to edit; ZQ ends
 (def %vi-cmd-z
@@ -1614,10 +1588,8 @@
     (set! %vi-files (Files make))
     (%vi-io-make!)
     (set! %vi-out ())
-    (set! %vi-status "")
-    (set! %vi-have-status 0)
-    (set! %vi-bottom "")
-    (set! %vi-last-status ())
+    (set! %vi-stat (Status make))
+    (set! %vi-stat-cells (%vi-stat cells))
     (set! %vi-regs (Registers make))
     (set! %vi-cur-line -1)
     (set! %vi-cindex 0)
