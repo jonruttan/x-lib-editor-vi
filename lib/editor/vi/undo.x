@@ -116,68 +116,32 @@
 (def %vi-modifying-cmds
   (list #\a #\A #\c #\C #\d #\D #\i #\I #\J #\o #\O #\p #\P #\r #\R #\s
         #\x #\X #\< #\> #\~))
-(def %vi-lmc-max 128)       ; busybox's MAX_INPUT_LEN, its buffer's size
 
-(def %vi-adding2q #f)       ; keys are being kept for .
-(def %vi-lmc ())            ; the keys kept, newest first
-(def %vi-lmc-len 0)
-(def %vi-dotcnt 0)          ; the count . gives the command
-(def %vi-ioq ())            ; keys . has yet to replay and a NUL, or nil
+; the run's keys for ., editor/vi/repeat, and its cells, read on every key
+; with no send; made as the run starts
+(def %vi-reps Repeat)
+(def %vi-reps-cells ())
 
 (def %vi-dot-init!
   (fn (_)
-    (set! %vi-adding2q #f)
-    (set! %vi-lmc ())
-    (set! %vi-lmc-len 0)
-    (set! %vi-dotcnt 0)
-    (set! %vi-ioq ())))
+    (set! %vi-reps (Repeat make))
+    (set! %vi-reps-cells (%vi-reps cells))))
 
 ; busybox's check before do_cmd: a command that changes the text, typed (not
 ; replayed) in command mode, starts a new record of keys
 (def %vi-dot-watch!
   (fn (_ c)
     (if (match
-          (%vi-adding2q #f)
-          ((if (null? %vi-ioq) #f #t) #f)
+          ((if (repeat-quiet? %vi-reps-cells) #f #t) #f)
           ((if (= %vi-cmd-mode 0) #f #t) #f)
           ((if (vi< 0 c) (vi< c #\delete) #f) (%vi-one-of? c %vi-modifying-cmds))
           (#t #f))
-      (%vi-start-new-cmd-q! c)
+      (%vi-reps start! c %vi-cmdcnt)
       ())))
-
-; busybox's start_new_cmd_q
-(def %vi-start-new-cmd-q!
-  (fn (_ c)
-    (set! %vi-dotcnt (if (= %vi-cmdcnt 0) 1 %vi-cmdcnt))
-    (set! %vi-lmc (list c))
-    (set! %vi-lmc-len 1)
-    (set! %vi-adding2q #t)))
-
-; a key read while keeping: kept, unless the buffer is full, which forgets
-; the command; busybox keeps each key as a byte
-(def %vi-lmc-keep!
-  (fn (_ c)
-    (if (vi< %vi-lmc-len (vi- %vi-lmc-max 2))
-      (do (set! %vi-lmc (pair (vi& c 255) %vi-lmc)) (set! %vi-lmc-len (vi+ %vi-lmc-len 1)))
-      (do (set! %vi-adding2q #f) (set! %vi-lmc-len 0)))))
-
-; the next key . replays, or nil when there is none.  The replay ends at a
-; NUL, as busybox's string does, and is not over until the NUL is read: the
-; last key replayed does not start a new record.
-(def %vi-ioq-next!
-  (fn (_)
-    (if (null? %vi-ioq) () (%vi-ioq-take! (first %vi-ioq)))))
-(def %vi-ioq-take!
-  (fn (_ c)
-    (set! %vi-ioq (if (= c #\null) () (rest %vi-ioq)))
-    (if (= c #\null) () c)))
 
 ; .: the kept keys given back to be read again, a count before them -- the
 ; one typed now, or the one the command had
 (def %vi-cmd-dot
   (fn (_)
-    (if (= %vi-lmc-len 0) ()
-      (do (if (= %vi-cmdcnt 0) () (set! %vi-dotcnt %vi-cmdcnt))
-          (set! %vi-ioq
-            (List append (%vi-bytes-of (%vi-num->str %vi-dotcnt) 0)
-              (List append (reverse %vi-lmc) (list 0))))))))
+    (def n (%vi-reps count! %vi-cmdcnt))
+    (if (null? n) () (%vi-reps play! (%vi-bytes-of (%vi-num->str n) 0)))))
