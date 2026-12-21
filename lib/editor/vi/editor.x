@@ -49,6 +49,8 @@
 (import editor/vi/text Text)
 (import editor/vi/status Status status-due)
 (import editor/vi/repeat Repeat repeat-next repeat-keep repeat-quiet?)
+(import editor/vi/shown Shown shown-put shown-take shown-spaces shown-current?
+  shown-drawn! shown-colours shown-end-at shown-end!)
 
 ; --- the platform's calls, under the names the editor uses ---------------------
 
@@ -215,9 +217,10 @@
 (def %vi-cmdcnt 0)
 (def %vi-cmd-error #f)
 (def %vi-editing 0)
-(def %vi-screen ())         ; the text rows as last drawn, top first
-(def %vi-blanks "")         ; spaces enough for a row, sliced for padding
-(def %vi-out ())            ; output not yet written, last first
+; what the screen shows and the output not yet written, made as a run
+; starts, and its cells, which the refresh reads on every key
+(def %vi-scr Shown)
+(def %vi-sc ())
 
 ; --- the text ---------------------------------------------------------------
 
@@ -308,21 +311,15 @@
 
 (def %vi-end-screen
   (fn (_)
-    (if (if (= %vi-es-version (%vi-text-version))
-          (if (= %vi-es-top %vi-screenbegin) (= %vi-es-rows %vi-rows) #f)
-          #f)
-      %vi-es-at
-      (do (set! %vi-es-at (%vi-end-line (%vi-next-lines %vi-screenbegin (vi- %vi-rows 2))))
-          (set! %vi-es-version (%vi-text-version))
-          (set! %vi-es-top %vi-screenbegin)
-          (set! %vi-es-rows %vi-rows)
-          %vi-es-at))))
-; where the last row's line ends, kept for the text, top and rows it was
-; walked for: the cursor's sync asks every key
-(def %vi-es-at 0)
-(def %vi-es-version -1)
-(def %vi-es-top -1)
-(def %vi-es-rows -1)
+    (def v (%vi-text-version))
+    (def at (shown-end-at %vi-sc v %vi-screenbegin %vi-rows))
+    (if (= at -1)
+      (shown-end! %vi-sc
+        (%vi-end-line (%vi-next-lines %vi-screenbegin (vi- %vi-rows 2)))
+        v %vi-screenbegin %vi-rows)
+      at)))
+; where the last row's line ends, kept in the Shown for the text, top and
+; rows it was walked for: the cursor's sync asks every key
 
 ; --- columns ----------------------------------------------------------------
 
@@ -395,12 +392,11 @@
       ((null? env) ())
       ((string=? n (first (first env))) (rest (first env)))
       (#t (self n (rest env))))))
-(def %vi-put (fn (_ s) (set! %vi-out (pair s %vi-out))))
+(def %vi-put (fn (_ s) (shown-put %vi-sc s)))
 (def %vi-flush!
   (fn (_)
-    (if (null? %vi-out) ()
-      (do (%vi-sink (%str-concat (reverse %vi-out)))
-          (set! %vi-out ())))))
+    (def s (shown-take %vi-sc))
+    (if (null? s) () (%vi-sink s))))
 
 ; The screen is editor/screen's Pane, ROWS by COLUMNS from the corner
 ; (%vi-p-top, %vi-p-left): vi's rows and columns count from there.  Its
@@ -437,7 +433,7 @@
     (if (%vi-opt? %vi-fl) (%vi-flash 10) (%vi-put %vi-bell))))
 
 (def %vi-spaces
-  (fn (_ n) (if (vi< 0 n) (vi-bsub %vi-blanks 0 n) "")))
+  (fn (_ n) (shown-spaces %vi-sc n)))
 
 ; --- the screen -------------------------------------------------------------
 
@@ -445,21 +441,12 @@
 ; text, ROWS - 1 of them
 (def %vi-new-screen!
   (fn (_)
-    (set! %vi-blanks (str-make-raw (vi+ %vi-columns 16)))
-    (def blank (%vi-spaces %vi-columns))
-    (def tilde (string-append "~" (%vi-spaces (vi- %vi-columns 1))))
-    (set! %vi-screen (pair blank (%vi-rows-of tilde (vi- %vi-rows 2) ())))
+    (def rows (%vi-scr new! %vi-rows %vi-columns))
     (%vi-pane resize! %vi-rows %vi-columns)
-    (%vi-pane reset! %vi-screen)))
-
-(def %vi-rows-of
-  (fn (self s n acc) (if (vi< 0 n) (self s (vi- n 1) (pair s acc)) acc)))
+    (%vi-pane reset! rows)))
 
 (def %vi-screen-erase!
-  (fn (_)
-    (set! %vi-screen
-      (%vi-rows-of (%vi-spaces %vi-columns) (vi- %vi-rows 1) ()))
-    (%vi-pane reset! %vi-screen)))
+  (fn (_) (%vi-pane reset! (%vi-scr erase! %vi-rows %vi-columns))))
 
 ; busybox's format_line: the row the line at SRC shows, COLUMNS wide, from
 ; the column %vi-offset; a row past the text shows a ~
@@ -574,10 +561,6 @@
 ; formats every row and finds them the same; the bytes written are the same.
 ; With the option syntax set, lib/editor/vi/syntax.x draws the rows with their
 ; colours, and turning it on or off, or a new theme, draws them all again.
-(def %vi-drawn-screen ())
-(def %vi-drawn-version -1)
-(def %vi-drawn-top -1)
-(def %vi-drawn-tabstop -1)
 (def %vi-refresh!
   (fn (_ full?)
     (def sy (%vi-syntax))
@@ -586,30 +569,22 @@
     (%vi-sync-cursor! %vi-dot)
     (def moved (if (= %vi-offset %vi-old-offset) #f #t))
     (if (%vi-rows-current? (if full #t moved)) ()
-      (do (set! %vi-screen
-            (if (null? sy)
-              (%vi-format-rows %vi-screenbegin 0 ())
-              (%vi-format-rows-sy sy)))
-          (if (null? sy) (set! %vi-cells ()) ())
-          (%vi-put (%vi-pane draw! %vi-screen %vi-cells (if full #t moved)))
-          (set! %vi-drawn-sy (if (null? sy) #f #t))
-          (set! %vi-drawn-theme (if (null? sy) () (Theme current)))
-          (set! %vi-drawn-screen %vi-screen)
-          (set! %vi-drawn-version (%vi-text-version))
-          (set! %vi-drawn-top %vi-screenbegin)
-          (set! %vi-drawn-tabstop (%vi-opts tabstop))))
+      (let ((rc (if (null? sy)
+                  (pair (%vi-format-rows %vi-screenbegin 0 ()) ())
+                  (%vi-format-rows-sy sy))))
+        (%vi-put (%vi-pane draw! (first rc) (rest rc) (if full #t moved)))
+        (shown-drawn! %vi-sc (first rc) (rest rc)
+          (%vi-text-version) %vi-screenbegin (%vi-opts tabstop)
+          (if (null? sy) #f (Theme current)))))
     (%vi-place-cursor %vi-crow %vi-ccol)
     (if %vi-keep-index () (set! %vi-cindex (vi+ %vi-ccol %vi-offset)))
     (set! %vi-old-offset %vi-offset)))
 
 (def %vi-rows-current?
   (fn (_ force)
-    (match
-      (force #f)
-      ((not (eq? %vi-screen %vi-drawn-screen)) #f)
-      ((not (= (%vi-text-version) %vi-drawn-version)) #f)
-      ((not (= %vi-screenbegin %vi-drawn-top)) #f)
-      (#t (= (%vi-opts tabstop) %vi-drawn-tabstop)))))
+    (if force #f
+      (shown-current? %vi-sc
+        (%vi-text-version) %vi-screenbegin (%vi-opts tabstop)))))
 
 ; the rows the screen shows from the line at TP, all but the bottom one
 (def %vi-format-rows
@@ -1585,7 +1560,8 @@
   (fn (_)
     (set! %vi-files (Files make))
     (%vi-io-make!)
-    (set! %vi-out ())
+    (set! %vi-scr (Shown make))
+    (set! %vi-sc (%vi-scr cells))
     (set! %vi-stat (Status make))
     (set! %vi-stat-cells (%vi-stat cells))
     (set! %vi-regs (Registers make))
@@ -1599,11 +1575,7 @@
     (set! %vi-search (Search make))
     (%vi-options-init!)
     (%vi-undo-init!)
-    (%vi-dot-init!)
-    (set! %vi-screen ())
-    (set! %vi-drawn-screen ())
-    (set! %vi-drawn-version -1)
-    (set! %vi-es-version -1)))
+    (%vi-dot-init!)))
 
 ; busybox's vi_main: each file in turn on the alternate screen
 ; busybox's vi_main from its getopt32: -H lists the features and -h the

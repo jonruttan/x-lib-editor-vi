@@ -51,14 +51,14 @@ counts the SGR sequences drawn that are not resets.
 ; the rows as drawn, their cells, the bottom line and the colours counted
 (def vi-shown
   (fn (_)
-    (def cells (vi-state (lit %vi-cells)))
+    (def cells ((vi-state (lit %vi-scr)) cell-rows))
     (display
       (%str-concat
         (list
           (%str-concat
             (List map
               (fn (_ r) (string-append "|" (vi-trim r) "\n"))
-              (vi-state (lit %vi-screen))))
+              ((vi-state (lit %vi-scr)) rows)))
           (if (null? cells) "no cells\n"
             (%str-concat (List map (fn (_ c) (string-append ":" (vi-trim c) "\n")) cells)))
           "status " (vi-trim ((vi-state (lit %vi-stat)) bottom)) "\n"

@@ -23,10 +23,6 @@
 (import x/tool/syntax)
 
 
-(def %vi-cells ())         ; the cell rows as last drawn, beside %vi-screen
-(def %vi-drawn-sy #f)      ; whether the rows were drawn in colour
-(def %vi-drawn-theme ())   ; the Theme they were drawn in, nil for none
-
 ; The grammar for the file being edited, found again when the name changes.
 (def %vi-grammar-name ())
 (def %vi-grammar ())
@@ -45,9 +41,6 @@
 ; run set with :set theme=NAME.
 (def %vi-syntax-init!
   (fn (_)
-    (set! %vi-cells ())
-    (set! %vi-drawn-sy #f)
-    (set! %vi-drawn-theme ())
     (set! %vi-grammar-name ())
     (set! %vi-grammar ())
     (set! %vi-grammar-set ())
@@ -55,13 +48,15 @@
     (Theme forget!)))
 
 ; Whether the colours on the screen are not the ones SY would draw: syntax
-; turned on or off, or the theme changed.
+; turned on or off, or the theme changed.  The Shown keeps #f for rows drawn
+; plain, else the Theme they were drawn in.
 (def %vi-colours-stale?
   (fn (_ sy)
+    (def drawn (shown-colours %vi-sc))
     (match
-      ((null? sy) %vi-drawn-sy)
-      ((not %vi-drawn-sy) #t)
-      (#t (not (eq? %vi-drawn-theme (Theme current)))))))
+      ((null? sy) (if (eq? drawn #f) #f #t))
+      ((eq? drawn #f) #t)
+      (#t (not (eq? drawn (Theme current)))))))
 
 ; the grammar to draw with, or nil when the option is off or none is the
 ; file's: the one :set syntax=NAME names, else the one for the file's name and
@@ -160,14 +155,12 @@
 
 ; --- drawing ----------------------------------------------------------------
 
-; the rows the screen shows, as %vi-format-rows lays them out, with each
-; row's cells left in %vi-cells for the Pane
+; the rows the screen shows, as %vi-format-rows lays them out, paired with
+; each row's cells for the Pane
 (def %vi-format-rows-sy
   (fn (_ g)
     (%vi-region! g)
-    (def r (%vi-rows-sy %vi-screenbegin 0 () ()))
-    (set! %vi-cells (rest r))
-    (first r)))
+    (%vi-rows-sy %vi-screenbegin 0 () ())))
 
 (def %vi-rows-sy
   (fn (self tp li acc accc)
