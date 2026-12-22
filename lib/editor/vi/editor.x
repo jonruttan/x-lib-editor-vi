@@ -49,6 +49,8 @@
 (import editor/vi/text Text)
 (import editor/vi/status Status status-due)
 (import editor/vi/repeat Repeat repeat-next repeat-keep repeat-quiet?)
+(import editor/vi/view View view-top view-rows view-columns view-row view-column
+  view-left view-drawn-left)
 (import editor/vi/shown Shown shown-put shown-take shown-spaces shown-current?
   shown-drawn! shown-colours shown-end-at shown-end!)
 
@@ -149,7 +151,7 @@
 
 ; --- doors ------------------------------------------------------------------
 
-(import x/core/doors int+ int- int* int/ int% int< int& str-byte-sub str->ptr ptr->int ptr-set!)
+(import x/core/doors int+ int- int* int/ int% int< int& str-byte-sub str->ptr ptr->int ptr-set! obj-ref obj-set!)
 (def vi+ int+)
 (def vi- int-)
 (def %vi* int*)
@@ -204,19 +206,16 @@
 (def %vi-text "")           ; the buffer's block, read a byte at a time
 (def %vi-end 0)             ; the bytes of text in it
 (def %vi-dot 0)             ; the cursor
-(def %vi-screenbegin 0)     ; the first byte on the screen
-(def %vi-rows 24)
-(def %vi-columns 80)
-(def %vi-crow 0)
-(def %vi-ccol 0)
-(def %vi-offset 0)          ; the columns scrolled off to the left
-(def %vi-old-offset 0)
 (def %vi-cindex 0)          ; the column j and k aim for; -1 is the line's end
 (def %vi-keep-index #f)
 (def %vi-cmd-mode 0)        ; 0 command, 1 insert, 2 replace
 (def %vi-cmdcnt 0)
 (def %vi-cmd-error #f)
 (def %vi-editing 0)
+; the part of the text the screen is over, made as a run starts, and its
+; cells, whose slots are read and set where they are used
+(def %vi-view View)
+(def %vi-vw ())
 ; what the screen shows and the output not yet written, made as a run
 ; starts, and its cells, which the refresh reads on every key
 (def %vi-scr Shown)
@@ -248,7 +247,7 @@
   (fn (_)
     (%vi-take! (%vi-txt clear!))
     (set! %vi-dot 0)
-    (set! %vi-screenbegin 0)))
+    (obj-set! %vi-vw view-top 0)))
 
 (def %vi-text-version (fn (_) %vi-version))
 (def %vi-modified (fn (_) %vi-mod))
@@ -312,11 +311,11 @@
 (def %vi-end-screen
   (fn (_)
     (def v (%vi-text-version))
-    (def at (shown-end-at %vi-sc v %vi-screenbegin %vi-rows))
+    (def at (shown-end-at %vi-sc v (obj-ref %vi-vw view-top) (obj-ref %vi-vw view-rows)))
     (if (= at -1)
       (shown-end! %vi-sc
-        (%vi-end-line (%vi-next-lines %vi-screenbegin (vi- %vi-rows 2)))
-        v %vi-screenbegin %vi-rows)
+        (%vi-end-line (%vi-next-lines (obj-ref %vi-vw view-top) (vi- (obj-ref %vi-vw view-rows) 2)))
+        v (obj-ref %vi-vw view-top) (obj-ref %vi-vw view-rows))
       at)))
 ; where the last row's line ends, kept in the Shown for the text, top and
 ; rows it was walked for: the cursor's sync asks every key
@@ -407,7 +406,7 @@
 
 (def %vi-place-cursor
   (fn (_ row col)
-    (%vi-put (pane-goto %vi-p-top %vi-p-left %vi-rows %vi-columns row col))))
+    (%vi-put (pane-goto %vi-p-top %vi-p-left (obj-ref %vi-vw view-rows) (obj-ref %vi-vw view-columns) row col))))
 
 ; N in decimal, by the integer doors: the general number's arithmetic
 ; allocates at every step, and this runs several times a key
@@ -424,8 +423,8 @@
 
 (def %vi-bottom-clear
   (fn (_)
-    (%vi-place-cursor (vi- %vi-rows 1) 0)
-    (%vi-put (%vi-pane clear-eol (vi- %vi-rows 1) 0))))
+    (%vi-place-cursor (vi- (obj-ref %vi-vw view-rows) 1) 0)
+    (%vi-put (%vi-pane clear-eol (vi- (obj-ref %vi-vw view-rows) 1) 0))))
 
 (def %vi-indicate-error
   (fn (_)
@@ -441,27 +440,29 @@
 ; text, ROWS - 1 of them
 (def %vi-new-screen!
   (fn (_)
-    (def rows (%vi-scr new! %vi-rows %vi-columns))
-    (%vi-pane resize! %vi-rows %vi-columns)
+    (def rows (%vi-scr new! (obj-ref %vi-vw view-rows) (obj-ref %vi-vw view-columns)))
+    (%vi-pane resize! (obj-ref %vi-vw view-rows) (obj-ref %vi-vw view-columns))
     (%vi-pane reset! rows)))
 
 (def %vi-screen-erase!
-  (fn (_) (%vi-pane reset! (%vi-scr erase! %vi-rows %vi-columns))))
+  (fn (_) (%vi-pane reset! (%vi-scr erase! (obj-ref %vi-vw view-rows) (obj-ref %vi-vw view-columns)))))
 
 ; busybox's format_line: the row the line at SRC shows, COLUMNS wide, from
-; the column %vi-offset; a row past the text shows a ~
+; the View's left column; a row past the text shows a ~
 (def %vi-format-line
   (fn (_ src)
+    (def left (obj-ref %vi-vw view-left))
+    (def columns (obj-ref %vi-vw view-columns))
     (def shown
       (if (vi< src %vi-end)
-        (%vi-shown src (vi+ %vi-offset %vi-columns))
+        (%vi-shown src (vi+ left columns))
         "~"))
     (def len (byte-len shown))
     (def row
-      (if (vi< %vi-offset len)
-        (vi-bsub shown %vi-offset (vi-min %vi-columns (vi- len %vi-offset)))
+      (if (vi< left len)
+        (vi-bsub shown left (vi-min columns (vi- len left)))
         ""))
-    (def short (vi- %vi-columns (byte-len row)))
+    (def short (vi- columns (byte-len row)))
     (if (vi< 0 short) (string-append row (%vi-spaces short)) row)))
 
 ; the line at SRC as shown, until it reaches column LIM
@@ -504,23 +505,23 @@
 (def %vi-sync-cursor!
   (fn (_ d)
     (def beg (%vi-begin-line d))
-    (if (vi< beg %vi-screenbegin)
-      (%vi-scroll-up-to! beg (%vi-count-lines beg %vi-screenbegin))
+    (if (vi< beg (obj-ref %vi-vw view-top))
+      (%vi-scroll-up-to! beg (%vi-count-lines beg (obj-ref %vi-vw view-top)))
       (%vi-scroll-down-to! beg (%vi-end-screen)))
-    (set! %vi-crow (%vi-row-of beg %vi-screenbegin 0))
+    (obj-set! %vi-vw view-row (%vi-row-of beg (obj-ref %vi-vw view-top) 0))
     (def co (%vi-cursor-column d beg))
-    (if (vi< co %vi-offset) (set! %vi-offset co) ())
-    (if (vi< co (vi+ %vi-columns %vi-offset)) ()
-      (set! %vi-offset (vi+ (vi- co %vi-columns) 1)))
-    (if (if (= d beg) (= (byte-at %vi-text d) #\tab) #f) (set! %vi-offset 0) ())
-    (set! %vi-ccol (vi- co %vi-offset))))
+    (if (vi< co (obj-ref %vi-vw view-left)) (obj-set! %vi-vw view-left co) ())
+    (if (vi< co (vi+ (obj-ref %vi-vw view-columns) (obj-ref %vi-vw view-left))) ()
+      (obj-set! %vi-vw view-left (vi+ (vi- co (obj-ref %vi-vw view-columns)) 1)))
+    (if (if (= d beg) (= (byte-at %vi-text d) #\tab) #f) (obj-set! %vi-vw view-left 0) ())
+    (obj-set! %vi-vw view-column (vi- co (obj-ref %vi-vw view-left)))))
 
 (def %vi-scroll-up-to!
   (fn (_ beg cnt)
-    (set! %vi-screenbegin beg)
-    (def half (vi/ (vi- %vi-rows 1) 2))
+    (obj-set! %vi-vw view-top beg)
+    (def half (vi/ (vi- (obj-ref %vi-vw view-rows) 1) 2))
     (if (vi< half cnt)
-      (set! %vi-screenbegin (%vi-prev-lines %vi-screenbegin half))
+      (obj-set! %vi-vw view-top (%vi-prev-lines (obj-ref %vi-vw view-top) half))
       ())))
 
 (def %vi-scroll-down-to!
@@ -531,15 +532,15 @@
 
 (def %vi-scroll-down-by!
   (fn (_ beg cnt)
-    (if (vi< (vi/ (vi- %vi-rows 1) 2) cnt)
+    (if (vi< (vi/ (vi- (obj-ref %vi-vw view-rows) 1) 2) cnt)
       (%vi-scroll-up-to! beg cnt)
-      (set! %vi-screenbegin (%vi-next-lines %vi-screenbegin (vi- cnt 1))))))
+      (obj-set! %vi-vw view-top (%vi-next-lines (obj-ref %vi-vw view-top) (vi- cnt 1))))))
 
 (def %vi-row-of
   (fn (self beg tp ro)
     (match
       ((= tp beg) ro)
-      ((vi< ro (vi- %vi-rows 2)) (self beg (%vi-next-line tp) (vi+ ro 1)))
+      ((vi< ro (vi- (obj-ref %vi-vw view-rows) 2)) (self beg (%vi-next-line tp) (vi+ ro 1)))
       (#t (vi+ ro 1)))))
 
 ; the column the cursor shows at on the byte D: a byte's last cell, where a
@@ -567,29 +568,29 @@
     (def toggled (%vi-colours-stale? sy))
     (def full (if (%vi-window-check full?) #t toggled))
     (%vi-sync-cursor! %vi-dot)
-    (def moved (if (= %vi-offset %vi-old-offset) #f #t))
+    (def moved (if (= (obj-ref %vi-vw view-left) (obj-ref %vi-vw view-drawn-left)) #f #t))
     (if (%vi-rows-current? (if full #t moved)) ()
       (let ((rc (if (null? sy)
-                  (pair (%vi-format-rows %vi-screenbegin 0 ()) ())
+                  (pair (%vi-format-rows (obj-ref %vi-vw view-top) 0 ()) ())
                   (%vi-format-rows-sy sy))))
         (%vi-put (%vi-pane draw! (first rc) (rest rc) (if full #t moved)))
         (shown-drawn! %vi-sc (first rc) (rest rc)
-          (%vi-text-version) %vi-screenbegin (%vi-opts tabstop)
+          (%vi-text-version) (obj-ref %vi-vw view-top) (%vi-opts tabstop)
           (if (null? sy) #f (Theme current)))))
-    (%vi-place-cursor %vi-crow %vi-ccol)
-    (if %vi-keep-index () (set! %vi-cindex (vi+ %vi-ccol %vi-offset)))
-    (set! %vi-old-offset %vi-offset)))
+    (%vi-place-cursor (obj-ref %vi-vw view-row) (obj-ref %vi-vw view-column))
+    (if %vi-keep-index () (set! %vi-cindex (vi+ (obj-ref %vi-vw view-column) (obj-ref %vi-vw view-left))))
+    (obj-set! %vi-vw view-drawn-left (obj-ref %vi-vw view-left))))
 
 (def %vi-rows-current?
   (fn (_ force)
     (if force #f
       (shown-current? %vi-sc
-        (%vi-text-version) %vi-screenbegin (%vi-opts tabstop)))))
+        (%vi-text-version) (obj-ref %vi-vw view-top) (%vi-opts tabstop)))))
 
 ; the rows the screen shows from the line at TP, all but the bottom one
 (def %vi-format-rows
   (fn (self tp li acc)
-    (if (vi< li (vi- %vi-rows 1))
+    (if (vi< li (vi- (obj-ref %vi-vw view-rows) 1))
       (self (%vi-row-next tp) (vi+ li 1) (pair (%vi-format-line tp) acc))
       (reverse acc))))
 
@@ -613,8 +614,8 @@
     (def m (%vi-measure))
     (def lines (%vi-getenv "LINES"))
     (def cols (%vi-getenv "COLUMNS"))
-    (set! %vi-rows (vi-min (vi-dim (if (null? m) 0 (rest m)) lines 24) 4096))
-    (set! %vi-columns (vi-min (vi-dim (if (null? m) 0 (first m)) cols 80) 4096))
+    (obj-set! %vi-vw view-rows (vi-min (vi-dim (if (null? m) 0 (rest m)) lines 24) 4096))
+    (obj-set! %vi-vw view-columns (vi-min (vi-dim (if (null? m) 0 (first m)) cols 80) 4096))
     (if (null? m) (if (null? lines) (null? cols) #f) #f)))
 
 ; busybox's wh_helper: the variable's number over the terminal's, the default
@@ -642,10 +643,10 @@
 ; it all
 (def %vi-window-check
   (fn (_ full?)
-    (def cols %vi-columns)
-    (def rows %vi-rows)
+    (def cols (obj-ref %vi-vw view-columns))
+    (def rows (obj-ref %vi-vw view-rows))
     (if %vi-rowcol-error () (%vi-query-dims!))
-    (if (if (= cols %vi-columns) (= rows %vi-rows) #f) full?
+    (if (if (= cols (obj-ref %vi-vw view-columns)) (= rows (obj-ref %vi-vw view-rows)) #f) full?
       (do (%vi-new-screen!) #t))))
 
 ; busybox's ask: the cursor sent past the bottom corner and its position
@@ -656,8 +657,8 @@
     (%vi-flush!)
     (def k (if (%vi-src-ready? 100) (%vi-read-key) ()))
     (if (if (null? k) #f (= k %vi-key-cursor-pos))
-      (do (set! %vi-rows (vi-min (first (%vi-kb cursor-reply)) 4096))
-          (set! %vi-columns (vi-min (rest (%vi-kb cursor-reply)) 4096)))
+      (do (obj-set! %vi-vw view-rows (vi-min (first (%vi-kb cursor-reply)) 4096))
+          (obj-set! %vi-vw view-columns (vi-min (rest (%vi-kb cursor-reply)) 4096)))
       ())))
 
 (def %vi-redraw!
@@ -694,7 +695,7 @@
         "/" (%vi-num->str (if (vi< 0 tot) tot 0))
         " " (%vi-num->str (if (vi< 0 tot) (vi/ (%vi* 100 cur) tot) 100))
         "%"))
-    (def most (vi-min %vi-columns 199))
+    (def most (vi-min (obj-ref %vi-vw view-columns) 199))
     (if (vi< most (byte-len s)) (vi-bsub s 0 most) s)))
 
 ; busybox's show_status_line: a waiting message, or the edit status when its
@@ -704,7 +705,7 @@
 ; the Status's cells, with no send.
 (def %vi-show-status-line!
   (fn (_)
-    (def d (status-due %vi-stat-cells %vi-edit-status %vi-columns))
+    (def d (status-due %vi-stat-cells %vi-edit-status (obj-ref %vi-vw view-columns)))
     (if (null? d) () (%vi-status-drawn! d))
     (%vi-flush!)))
 
@@ -717,7 +718,7 @@
     (%vi-bottom-clear)
     (%vi-put (if (pair? d) (first d) d))
     (if (pair? d) (%vi-hit-return (%vi-stat bottom)) ())
-    (%vi-place-cursor %vi-crow %vi-ccol)))
+    (%vi-place-cursor (obj-ref %vi-vw view-row) (obj-ref %vi-vw view-column))))
 
 (def %vi-hit-return
   (fn (_ s)
@@ -1467,16 +1468,16 @@
   (fn (_ name)
     (set! %vi-editing 1)
     (%vi-raw!)
-    (set! %vi-rows 24)
-    (set! %vi-columns 80)
+    (obj-set! %vi-vw view-rows 24)
+    (obj-set! %vi-vw view-columns 80)
     (set! %vi-rowcol-error (%vi-query-dims!))
     (if %vi-rowcol-error (%vi-ask-terminal!) ())
     (%vi-new-screen!)
     (vi-init-text-buffer! name)
     (%vi-marks put! (Marks jump) 0)
     (%vi-marks put! (Marks before) 0)
-    (set! %vi-crow 0)
-    (set! %vi-ccol 0)
+    (obj-set! %vi-vw view-row 0)
+    (obj-set! %vi-vw view-column 0)
     (%vi-reset!)
     (%vi-reps clear!)
     (%vi-initial-cmds-run!)
@@ -1491,7 +1492,7 @@
   (fn (_)
     (set! %vi-cmd-mode 0)
     (set! %vi-cmdcnt 0)
-    (set! %vi-offset 0)))
+    (obj-set! %vi-vw view-left 0)))
 
 ; one key at a time while the editing lasts; answers nil, or the Err that
 ; ended the input
@@ -1547,7 +1548,7 @@
 ; count and no left offset, nothing kept for .
 (def %vi-restart!
   (fn (_)
-    (set! %vi-screenbegin 0)
+    (obj-set! %vi-vw view-top 0)
     (set! %vi-dot 0)
     (%vi-reset!)
     (%vi-reps clear!)
@@ -1560,6 +1561,8 @@
   (fn (_)
     (set! %vi-files (Files make))
     (%vi-io-make!)
+    (set! %vi-view (View make))
+    (set! %vi-vw (%vi-view cells))
     (set! %vi-scr (Shown make))
     (set! %vi-sc (%vi-scr cells))
     (set! %vi-stat (Status make))
@@ -1569,8 +1572,6 @@
     (set! %vi-cindex 0)
     (set! %vi-keep-index #f)
     (set! %vi-cmd-error #f)
-    (set! %vi-offset 0)
-    (set! %vi-old-offset 0)
     (set! %vi-rstart 0)
     (set! %vi-search (Search make))
     (%vi-options-init!)
