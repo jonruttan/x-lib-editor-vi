@@ -198,8 +198,8 @@
 ; H and L: COUNT lines from the top or the bottom of the screen
 (def %vi-cmd-HL
   (fn (_ c)
-    (set! %vi-dot (if (= c #\H) %vi-screenbegin (%vi-end-screen)))
-    (if (vi< (vi- %vi-rows 1) %vi-cmdcnt) (set! %vi-cmdcnt (vi- %vi-rows 1)) ())
+    (set! %vi-dot (if (= c #\H) (obj-ref %vi-vw view-top) (%vi-end-screen)))
+    (if (vi< (vi- (obj-ref %vi-vw view-rows) 1) %vi-cmdcnt) (set! %vi-cmdcnt (vi- (obj-ref %vi-vw view-rows) 1)) ())
     (%vi-HL-steps (if (= c #\H) %vi-dot-next! %vi-dot-prev!))
     (%vi-dot-begin!)
     (%vi-dot-skip-over-ws!)))
@@ -212,7 +212,7 @@
 ; M: the middle line of the screen
 (def %vi-cmd-M
   (fn (_)
-    (set! %vi-dot (%vi-next-lines %vi-screenbegin (vi/ (vi- %vi-rows 1) 2)))
+    (set! %vi-dot (%vi-next-lines (obj-ref %vi-vw view-top) (vi/ (vi- (obj-ref %vi-vw view-rows) 1) 2)))
     (%vi-dot-skip-over-ws!)))
 
 (def %vi-cmd-caret
@@ -305,9 +305,9 @@
 (def %vi-dot-scroll
   (fn (_ cnt dir)
     (%vi-undo-queue-commit!)
-    (set! %vi-screenbegin
-      (if (vi< dir 0) (%vi-prev-lines %vi-screenbegin cnt) (%vi-next-lines %vi-screenbegin cnt)))
-    (if (vi< %vi-dot %vi-screenbegin) (set! %vi-dot %vi-screenbegin) ())
+    (obj-set! %vi-vw view-top
+      (if (vi< dir 0) (%vi-prev-lines (obj-ref %vi-vw view-top) cnt) (%vi-next-lines (obj-ref %vi-vw view-top) cnt)))
+    (if (vi< %vi-dot (obj-ref %vi-vw view-top)) (set! %vi-dot (obj-ref %vi-vw view-top)) ())
     (def q (%vi-end-screen))
     (if (vi< q %vi-dot) (set! %vi-dot (%vi-begin-line q)) ())
     (%vi-dot-skip-over-ws!)))
@@ -315,7 +315,7 @@
 ; ^B ^F and the page keys by a screen, ^U ^D by half, ^Y ^E by a line
 (def %vi-cmd-scroll
   (fn (_ c)
-    (def page (vi- %vi-rows 2))
+    (def page (vi- (obj-ref %vi-vw view-rows) 2))
     (match
       ((%vi-one-of? c (list (%vi-ctrl #\B) vi-key-page-up)) (%vi-dot-scroll page -1))
       ((%vi-one-of? c (list (%vi-ctrl #\F) vi-key-page-down)) (%vi-dot-scroll page 1))
@@ -328,7 +328,7 @@
 (def %vi-cmd-z-scroll
   (fn (_)
     (def c (%vi-get-one-char))
-    (set! %vi-screenbegin (%vi-begin-line %vi-dot))
+    (obj-set! %vi-vw view-top (%vi-begin-line %vi-dot))
     (%vi-dot-scroll
-      (match ((= c #\.) (vi/ (vi- %vi-rows 2) 2)) ((= c #\-) (vi- %vi-rows 2)) (#t 0))
+      (match ((= c #\.) (vi/ (vi- (obj-ref %vi-vw view-rows) 2) 2)) ((= c #\-) (vi- (obj-ref %vi-vw view-rows) 2)) (#t 0))
       -1)))

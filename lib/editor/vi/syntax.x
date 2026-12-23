@@ -95,7 +95,7 @@
 
 (def %vi-region!
   (fn (_ g)
-    (def top %vi-screenbegin)
+    (def top (obj-ref %vi-vw view-top))
     (def end (vi-min (vi+ (%vi-end-screen) 1) %vi-end))
     (def len (vi-max 0 (vi- end top)))
     (set! %vi-region-at top)
@@ -103,20 +103,22 @@
       (if (= len 0) "" (Syntax cells (g spans %vi-text top len %vi-end) top len)))))
 
 ; The cells of the row the line at SRC shows, as %vi-format-line lays out its
-; text: a byte's cell for each column it shows in, from the column
-; %vi-offset, COLUMNS of them.
+; text: a byte's cell for each column it shows in, from the View's left
+; column, COLUMNS of them.
 (def %vi-format-cells
   (fn (_ src)
+    (def left (obj-ref %vi-vw view-left))
+    (def columns (obj-ref %vi-vw view-columns))
     (def shown
       (if (vi< src %vi-end)
-        (%vi-shown-cells src (vi+ %vi-offset %vi-columns))
+        (%vi-shown-cells src (vi+ left columns))
         ""))
     (def len (byte-len shown))
     (def row
-      (if (vi< %vi-offset len)
-        (vi-bsub shown %vi-offset (vi-min %vi-columns (vi- len %vi-offset)))
+      (if (vi< left len)
+        (vi-bsub shown left (vi-min columns (vi- len left)))
         ""))
-    (def short (vi- %vi-columns (byte-len row)))
+    (def short (vi- columns (byte-len row)))
     (if (vi< 0 short) (string-append row (%vi-spaces short)) row)))
 
 (def %vi-shown-cells
@@ -160,11 +162,11 @@
 (def %vi-format-rows-sy
   (fn (_ g)
     (%vi-region! g)
-    (%vi-rows-sy %vi-screenbegin 0 () ())))
+    (%vi-rows-sy (obj-ref %vi-vw view-top) 0 () ())))
 
 (def %vi-rows-sy
   (fn (self tp li acc accc)
-    (if (vi< li (vi- %vi-rows 1))
+    (if (vi< li (vi- (obj-ref %vi-vw view-rows) 1))
       (self (%vi-row-next tp) (vi+ li 1)
         (pair (%vi-format-line tp) acc) (pair (%vi-format-cells tp) accc))
       (pair (reverse acc) (reverse accc)))))
