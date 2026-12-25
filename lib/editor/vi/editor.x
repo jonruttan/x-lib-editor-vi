@@ -49,6 +49,8 @@
 (import editor/vi/text Text)
 (import editor/vi/status Status status-due)
 (import editor/vi/repeat Repeat repeat-next repeat-keep repeat-quiet?)
+(import editor/vi/input Input)
+(import editor/vi/typed Typed)
 (import editor/vi/view View view-top view-rows view-columns view-row view-column
   view-left view-drawn-left)
 (import editor/vi/shown Shown shown-put shown-take shown-spaces shown-current?
@@ -655,10 +657,10 @@
   (fn (_)
     (%vi-put (string-append %vi-esc "[999;999H" %vi-esc "[6n"))
     (%vi-flush!)
-    (def k (if (%vi-src-ready? 100) (%vi-read-key) ()))
+    (def k (if (%vi-in within? 100) (%vi-in key) ()))
     (if (if (null? k) #f (= k %vi-key-cursor-pos))
-      (do (obj-set! %vi-vw view-rows (vi-min (first (%vi-kb cursor-reply)) 4096))
-          (obj-set! %vi-vw view-columns (vi-min (rest (%vi-kb cursor-reply)) 4096)))
+      (do (obj-set! %vi-vw view-rows (vi-min (first (%vi-in cursor-reply)) 4096))
+          (obj-set! %vi-vw view-columns (vi-min (rest (%vi-in cursor-reply)) 4096)))
       ())))
 
 (def %vi-redraw!
@@ -758,30 +760,19 @@
 
 ; --- keys -------------------------------------------------------------------
 
-; where bytes come from: READ answers the next one, blocking, or nil at the
-; end; READY? answers whether one comes within MS milliseconds
-(def %vi-src-read ())
-(def %vi-src-ready? ())
+; the keys vi is given, an Input over the terminal's bytes or a script's, made at
+; the start of each run; the output waiting is written before a read blocks
+(def %vi-in Input)
+(def %vi-input!
+  (fn (_ read ready?)
+    (set! %vi-in (Input make (fn (_) (%vi-flush!) (read)) ready?))))
 
-; the signals busybox's handlers catch: ARRIVED? answers whether one ('winch
-; or 'tstp) came since it was last asked; STOP! stops the process until it is
-; continued
-(def %vi-arrived? ())
+; stops the process until it is continued
 (def %vi-stop! ())
 
-; The keys are editor/keys' Keys, busybox's read_key, over the bytes above;
-; the output waiting is written before a read blocks.  Keys holds a byte
-; back only after it answers an Escape, so only then is it asked whether a
-; key waits.
-(def %vi-kb Keys)
-(def %vi-esc-held #f)        ; whether the last key Keys answered was an Escape
-; the keys and the screen, made at the start of each run: the Keys' readers
-; and the Pane's colours are this run's
-(def %vi-io-make!
+; the screen, made at the start of each run: the Pane's colours are this run's
+(def %vi-pane-make!
   (fn (_)
-    (set! %vi-kb
-      (Keys make (fn (_) (%vi-flush!) (%vi-src-read)) (fn (_ ms) (%vi-src-ready? ms))))
-    (set! %vi-esc-held #f)
     (set! %vi-pane ((Pane make ()) colour! %vi-cell-sgr))
     (set! %vi-p-top 0)
     (set! %vi-p-left 0)))
@@ -800,18 +791,6 @@
 (def %vi-key-cursor-pos (Keys cursor-report))
 (def vi-sequences (Keys sequences))
 
-; busybox's read_key: a byte, or the code of a known escape sequence; nil at
-; the end of the input
-(def %vi-read-key
-  (fn (_)
-    (def c (%vi-kb key))
-    (set! %vi-esc-held (if (null? c) #f (= c 27)))
-    c))
-
-; whether no key waits to be read
-(def %vi-keys-idle?
-  (fn (_) (if %vi-esc-held (%vi-kb idle?) (if (%vi-src-ready? 0) #f #t))))
-
 (def %vi-list->str (fn (_ l) (if (null? l) "" (bytes->str l))))
 
 ; busybox's readit: a key, or the editor ends when the input does.
@@ -824,18 +803,19 @@
 
 (def %vi-read-one-char
   (fn (_)
-    (def c (%vi-read-key))
+    (def c (%vi-in key))
     (match
       ((null? c) (Err raise (lit vi-eof) "vi: can't read user input" ()))
       (#t (repeat-keep %vi-reps-cells c)))))
 
 ; busybox's SIGWINCH and SIGTSTP handlers, run while a key is waited for,
 ; which is where vi spends its time.  ^C is SIGINT, which the engine turns
-; into a raise at the next step, wherever vi is (%vi-caught).
+; into a raise at the next step, wherever vi is (%vi-caught).  ARRIVED? is the
+; terminal's: whether a signal, 'winch or 'tstp, came since it was last asked.
 (def %vi-signals!
-  (fn (_)
-    (if (%vi-arrived? (lit winch)) (%vi-winched!) ())
-    (if (%vi-arrived? (lit tstp)) (%vi-suspend!) ())))
+  (fn (_ arrived?)
+    (if (arrived? (lit winch)) (%vi-winched!) ())
+    (if (arrived? (lit tstp)) (%vi-suspend!) ())))
 
 ; busybox's winch_handler: the window measured, asked of the terminal or not,
 ; and all of the screen drawn at its size
@@ -1515,7 +1495,7 @@
     (%vi-line-kept!)
     (%vi-dot-watch! c)
     (%vi-do-cmd c)
-    (if (%vi-keys-idle?)
+    (if (%vi-in idle?)
       (do (%vi-refresh! #f) (%vi-show-status-line!) (%vi-sweep-if-due!))
       ())
     ()))
@@ -1560,7 +1540,7 @@
 (def vi-init-g!
   (fn (_)
     (set! %vi-files (Files make))
-    (%vi-io-make!)
+    (%vi-pane-make!)
     (set! %vi-view (View make))
     (set! %vi-vw (%vi-view cells))
     (set! %vi-scr (Shown make))
@@ -1637,13 +1617,11 @@
 (def cu-vi
   (fn (_ argv . stdin)
     (cu-stdin-to-command!)
-    (set! %vi-src-read %vi-tty-read)
-    (set! %vi-src-ready? %vi-tty-ready?)
+    (%vi-input! %vi-tty-read %vi-tty-ready?)
     (set! %vi-sink %vi-tty-write)
     (set! %vi-shell %vi-tty-shell)
     (set! %vi-getenv sys-getenv)
     (set! %vi-measure (fn (_) (Term measure 0)))
-    (set! %vi-arrived? %vi-tty-arrived?)
     (set! %vi-stop! (fn (_) (sys-kill (Sys getpid) (Sys sigstop))))
     (def saved (list ()))
     (set! %vi-raw! (fn (_) (set-first! saved (Term raw-with-signals! 0))))
@@ -1670,7 +1648,7 @@
 (def %vi-byte-buf (str-make-raw 1))
 (def %vi-tty-read
   (fn (self)
-    (%vi-signals!)
+    (%vi-signals! %vi-tty-arrived?)
     (def p (%vi-poll 0 1 -1))
     (if (if (vi< p 0) (%vi-again? p) #f) (self) (%vi-tty-read-byte self))))
 (def %vi-tty-read-byte
@@ -1716,74 +1694,32 @@
 
 ; --- for the specs ----------------------------------------------------------
 
-; a run with typed keys: BURSTS a list, each typed at once with a pause
-; between them; ROWS by COLS the window, which says nothing of its size when
-; they are 0.  A burst is a string of keys, or a signal arriving in the pause:
-; 'winch, 'tstp, 'int, or (resize ROWS COLS), the window's new size and the
-; SIGWINCH that tells of it.  %vi-typed-waiting is a burst already there when
-; vi starts.  Answers the exit status; what was drawn is in %vi-drawn, and
-; how many times vi stopped itself in %vi-typed-stops.
+; a run with typed keys: BURSTS as editor/vi/typed takes them; ROWS by COLS the
+; window, which says nothing of its size when they are 0.  %vi-typed-waiting is
+; a burst already there when vi starts.  Answers the exit status; what was drawn
+; is in %vi-drawn, and the script, with how many times vi stopped itself, in
+; %vi-script.
 (def %vi-drawn ())
-(def %vi-burst "")
-(def %vi-burst-i 0)
-(def %vi-bursts ())
 (def %vi-typed-waiting "")
-(def %vi-typed-dims ())
-(def %vi-typed-pending ())
-(def %vi-typed-stops 0)
+(def %vi-script Typed)
 
 (def vi-typed
   (fn (_ argv bursts rows cols)
-    (set! %vi-burst %vi-typed-waiting)
+    (def t
+      (Typed make %vi-typed-waiting bursts (if (= rows 0) () (pair cols rows))
+        %vi-signals!))
+    (set! %vi-script t)
     (set! %vi-typed-waiting "")
-    (set! %vi-burst-i 0)
-    (set! %vi-bursts bursts)
     (set! %vi-drawn ())
-    (set! %vi-typed-dims (if (= rows 0) () (pair cols rows)))
-    (set! %vi-typed-pending ())
-    (set! %vi-src-read %vi-typed-read)
-    (set! %vi-src-ready? (fn (_ . ms) (vi< %vi-burst-i (byte-len %vi-burst))))
+    (%vi-input! (fn (_) (t read)) (fn (_ . ms) (t ready?)))
     (set! %vi-sink (fn (_ s) (set! %vi-drawn (pair s %vi-drawn))))
     (set! %vi-shell %vi-typed-shell)
     (set! %vi-getenv (fn (_ n) (%vi-env-ref n %vi-typed-env)))
-    (set! %vi-measure (fn (_) %vi-typed-dims))
-    (set! %vi-arrived? %vi-typed-arrived?)
-    (set! %vi-typed-stops 0)
-    (set! %vi-stop! (fn (_) (set! %vi-typed-stops (vi+ %vi-typed-stops 1))))
+    (set! %vi-measure (fn (_) (t dims)))
+    (set! %vi-stop! (fn (_) (t stop!)))
     (set! %vi-raw! (fn (_) ()))
     (set! %vi-cooked! (fn (_) ()))
     (%vi-start argv)))
-
-(def %vi-typed-read
-  (fn (self)
-    (match
-      ((vi< %vi-burst-i (byte-len %vi-burst))
-        (do (set! %vi-burst-i (vi+ %vi-burst-i 1))
-            (vi& (byte-at %vi-burst (vi- %vi-burst-i 1)) 255)))
-      ((null? %vi-bursts) ())
-      (#t (do (%vi-typed-next! %vi-bursts) (self))))))
-
-; the first of BURSTS typed, or its signal sent and handled as a wait for a
-; key handles it; ^C as the terminal sends it, through the engine's SIGINT
-; flag.  The burst is taken off first: ^C's raise comes at the next step and
-; must not find it there again.
-(def %vi-typed-next!
-  (fn (_ bursts)
-    (def b (first bursts))
-    (set! %vi-bursts (rest bursts))
-    (match
-      ((str? b) (do (set! %vi-burst b) (set! %vi-burst-i 0)))
-      ((eq? b (lit int)) (%set-cell-int! %sigint-flag 1))
-      ((symbol? b) (do (set! %vi-typed-pending (pair b %vi-typed-pending)) (%vi-signals!)))
-      (#t (do (set! %vi-typed-dims (pair (first (rest (rest b))) (first (rest b))))
-              (set! %vi-typed-pending (pair (lit winch) %vi-typed-pending))
-              (%vi-signals!))))))
-
-(def %vi-typed-arrived?
-  (fn (_ sig)
-    (def there? (List any? (fn (_ s) (eq? s sig)) %vi-typed-pending))
-    (if there? (set! %vi-typed-pending (List filter (fn (_ s) (not (eq? s sig))) %vi-typed-pending)) ())
-    there?))
 
 ; The module's other files, read into it here, in the order they load.
 (include-once "./move.x")
