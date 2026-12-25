@@ -168,7 +168,7 @@
 (def %vi-flash
   (fn (_ h)
     (%vi-put (string-append %vi-esc "[?5h"))
-    (%vi-src-ready? (%vi* h 10))
+    (%vi-in within? (%vi* h 10))
     (%vi-put (string-append %vi-esc "[?5l"))))
 
 ; --- ignorecase -------------------------------------------------------------
@@ -196,7 +196,7 @@
     (if (null? q) (%vi-indicate-error)
       (do (set! %vi-dot q)
           (%vi-refresh! #f)
-          (%vi-src-ready? 400)
+          (%vi-in within? 400)
           (set! %vi-dot save)
           (%vi-refresh! #f)))))
 

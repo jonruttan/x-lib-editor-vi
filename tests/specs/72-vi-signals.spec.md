@@ -298,9 +298,9 @@ can.
 (proc-run (list "/bin/sh" "-c" "rm -rf /tmp/x-cu-vg && mkdir -p /tmp/x-cu-vg"))
 (file-write-all "/tmp/x-cu-vg/f" "one\ntwo\n")
 (vi-typed (list "/tmp/x-cu-vg/f") (list (vi-b "j") (lit tstp) (vi-b "x") (lit tstp)) 10 40)
-(def vi-stops-tstp (vi-state (lit %vi-typed-stops)))
+(def vi-stops-tstp ((vi-state (lit %vi-script)) stops))
 (vi-typed (list "/tmp/x-cu-vg/f") (list (vi-b "j") (lit winch) (lit int) (vi-b "x")) 10 40)
-(display (list vi-stops-tstp (vi-state (lit %vi-typed-stops))))
+(display (list vi-stops-tstp ((vi-state (lit %vi-script)) stops)))
 ```
 ---
     (2 0)
