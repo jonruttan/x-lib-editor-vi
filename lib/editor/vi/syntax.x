@@ -21,30 +21,22 @@
 (module editor/vi/editor)
 
 (import x/tool/syntax)
+(import editor/vi/colouring Colouring)
 
 
-; The grammar for the file being edited, found again when the name changes.
-(def %vi-grammar-name ())
-(def %vi-grammar ())
-(def %vi-grammar-set ())   ; the grammar :set syntax=NAME names, nil for the file's
-(def %vi-grammar-set-for ()) ; the file name it was named for
+; the run's colouring, made at its start: until then the class
+(def %vi-co Colouring)
 
 ; The grammar :set syntax=NAME named for the file being edited, nil for none:
 ; the name holds for that file alone, so another file :e reads finds its own.
 (def %vi-grammar-chosen
-  (fn (_) (%vi-grammar-chosen-for (%vi-files name))))
-
-(def %vi-grammar-chosen-for
-  (fn (_ name) (if (eq? %vi-grammar-set-for name) %vi-grammar-set ())))
+  (fn (_) (%vi-co chosen (%vi-files name))))
 
 ; A run starts in the theme the user's theme file names, whatever an earlier
 ; run set with :set theme=NAME.
 (def %vi-syntax-init!
   (fn (_)
-    (set! %vi-grammar-name ())
-    (set! %vi-grammar ())
-    (set! %vi-grammar-set ())
-    (set! %vi-grammar-set-for ())
+    (set! %vi-co (Colouring make))
     (Theme forget!)))
 
 ; Whether the colours on the screen are not the ones SY would draw: syntax
@@ -63,18 +55,7 @@
 ; its first and last lines, where a modeline or a #! line is
 (def %vi-syntax
   (fn (_)
-    (if (%vi-opt? %vi-sy) (%vi-syntax-for (%vi-files name)) ())))
-
-(def %vi-syntax-for
-  (fn (_ name)
-    (def chosen (%vi-grammar-chosen-for name))
-    (match
-      ((not (null? chosen)) chosen)
-      ((null? name) ())
-      ((eq? name %vi-grammar-name) %vi-grammar)
-      (#t (do (set! %vi-grammar-name name)
-              (set! %vi-grammar (Syntax for-file name (%vi-text-ends)))
-              %vi-grammar)))))
+    (if (%vi-opt? %vi-sy) (%vi-co grammar (%vi-files name) %vi-text-ends) ())))
 
 ; The text's first five lines and its last five, all of it when they meet:
 ; the lines vi reads a modeline in.
@@ -88,19 +69,13 @@
 
 ; --- the cells --------------------------------------------------------------
 
-; The cells of the screen's bytes, from the top of the screen to the end of
-; its last line, and where they start.
-(def %vi-region-cells "")
-(def %vi-region-at 0)
-
+; the screen's text coloured, from the top of the screen to the end of its last
+; line
 (def %vi-region!
   (fn (_ g)
     (def top (obj-ref %vi-vw view-top))
     (def end (vi-min (vi+ (%vi-end-screen) 1) %vi-end))
-    (def len (vi-max 0 (vi- end top)))
-    (set! %vi-region-at top)
-    (set! %vi-region-cells
-      (if (= len 0) "" (Syntax cells (g spans %vi-text top len %vi-end) top len)))))
+    (%vi-co colour! g %vi-text top (vi-max 0 (vi- end top)) %vi-end)))
 
 ; The cells of the row the line at SRC shows, as %vi-format-line lays out its
 ; text: a byte's cell for each column it shows in, from the View's left
@@ -143,13 +118,11 @@
             (self (vi+ q 1) (vi+ co2 w) lim
               (pair (%vi-cell-run (%vi-cells-at q 1) w) acc2)))))))
 
-; the N cells of the bytes at P, spaces for any outside the region
+; the N cells of the bytes at P, spaces for any not coloured
 (def %vi-cells-at
   (fn (_ p n)
-    (def i (vi- p %vi-region-at))
-    (if (if (vi< i 0) #f (vi< (vi+ i (vi- n 1)) (byte-len %vi-region-cells)))
-      (vi-bsub %vi-region-cells i n)
-      (%vi-spaces n))))
+    (def cells (%vi-co cells-at p n))
+    (if (null? cells) (%vi-spaces n) cells)))
 
 (def %vi-cell-run
   (fn (self cell w)
