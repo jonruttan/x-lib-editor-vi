@@ -51,6 +51,7 @@
 (import editor/vi/repeat Repeat repeat-next repeat-keep repeat-quiet?)
 (import editor/vi/input Input)
 (import editor/vi/typed Typed)
+(import editor/vi/terminal Terminal)
 (import editor/vi/view View view-top view-rows view-columns view-row view-column
   view-left view-drawn-left)
 (import editor/vi/shown Shown shown-put shown-take shown-spaces shown-current?
@@ -379,13 +380,11 @@
 
 ; --- output -----------------------------------------------------------------
 
-; where finished output goes: the terminal, or a spec's list
-(def %vi-sink ())
-; how :! runs a command: its output to the terminal, or into a spec's list
-(def %vi-shell ())
-; the environment $EXINIT and HOME come from: the process's, or a spec's
-; ((NAME . VALUE) ...), so a spec never reads the real one
-(def %vi-getenv ())
+; what vi runs on, given by the host before a run starts: the terminal, or for a
+; spec a script
+(def %vi-term Terminal)
+; the variables a spec's vi sees, ((NAME . VALUE) ...), so it never reads the
+; process's
 (def %vi-typed-env ())
 (def %vi-env-ref
   (fn (self n env)
@@ -397,7 +396,7 @@
 (def %vi-flush!
   (fn (_)
     (def s (shown-take %vi-sc))
-    (if (null? s) () (%vi-sink s))))
+    (if (null? s) () (%vi-term write s))))
 
 ; The screen is editor/screen's Pane, ROWS by COLUMNS from the corner
 ; (%vi-p-top, %vi-p-left): vi's rows and columns count from there.  Its
@@ -603,19 +602,16 @@
       tp)))
 (def %vi-row-end (fn (_ at) (if (= at -1) (vi- %vi-end 1) at)))
 
-; the window as the terminal reports it, (columns . rows), or nil when it
-; reports nothing
-(def %vi-measure ())
-
 ; busybox's query_screen_dimensions: the window's size, where $LINES and
 ; $COLUMNS override what the terminal says and a size under 2 is 24 by 80.
 ; Answers whether the size is a guess: the terminal said nothing and neither
 ; variable is set.
 (def %vi-query-dims!
   (fn (_)
-    (def m (%vi-measure))
-    (def lines (%vi-getenv "LINES"))
-    (def cols (%vi-getenv "COLUMNS"))
+    (def window (%vi-term window))
+    (def m (first window))
+    (def lines (first (rest window)))
+    (def cols (first (rest (rest window))))
     (obj-set! %vi-vw view-rows (vi-min (vi-dim (if (null? m) 0 (rest m)) lines 24) 4096))
     (obj-set! %vi-vw view-columns (vi-min (vi-dim (if (null? m) 0 (first m)) cols 80) 4096))
     (if (null? m) (if (null? lines) (null? cols) #f) #f)))
@@ -767,9 +763,6 @@
   (fn (_ read ready?)
     (set! %vi-in (Input make (fn (_) (%vi-flush!) (read)) ready?))))
 
-; stops the process until it is continued
-(def %vi-stop! ())
-
 ; the screen, made at the start of each run: the Pane's colours are this run's
 (def %vi-pane-make!
   (fn (_)
@@ -835,9 +828,9 @@
     (Sys signal (Sys sigttou) (Sys sig-ign))
     (%vi-bottom-clear)
     (%vi-flush!)
-    (%vi-cooked!)
-    (%vi-stop!)
-    (%vi-raw!)
+    (%vi-term cooked!)
+    (%vi-term stop!)
+    (%vi-term raw!)
     (%vi-stat stale!)
     (%vi-redraw! #t)
     (%vi-flush!)))
@@ -1439,15 +1432,11 @@
 
 ; --- the session ------------------------------------------------------------
 
-; the terminal's settings while raw, and the ways back
-(def %vi-raw! ())
-(def %vi-cooked! ())
-
 ; busybox's edit_file: NAME read, then keys until a command ends the editing
 (def %vi-edit-file
   (fn (_ name)
     (set! %vi-editing 1)
-    (%vi-raw!)
+    (%vi-term raw!)
     (obj-set! %vi-vw view-rows 24)
     (obj-set! %vi-vw view-columns 80)
     (set! %vi-rowcol-error (%vi-query-dims!))
@@ -1465,7 +1454,7 @@
     (def end (%vi-keys ()))
     (%vi-bottom-clear)
     (%vi-flush!)
-    (%vi-cooked!)
+    (%vi-term cooked!)
     end))
 
 (def %vi-reset!
@@ -1572,7 +1561,7 @@
 
 (def %vi-show-help
   (fn (_)
-    (%vi-sink
+    (%vi-term write
       (%str-concat
         (list "These features are available:"
               "\n\tPattern searches with / and ?"
@@ -1596,7 +1585,7 @@
     (set! %vi-initial-cmds cmds)
     (%vi-startup-cmds!)
     (%vi-put (%vi-pane enter))
-    (guard (e (do (%vi-cooked!) (error e)))
+    (guard (e (do (%vi-term cooked!) (error e)))
       (%vi-each-file))))
 
 (def %vi-each-file
@@ -1618,14 +1607,16 @@
   (fn (_ argv . stdin)
     (cu-stdin-to-command!)
     (%vi-input! %vi-tty-read %vi-tty-ready?)
-    (set! %vi-sink %vi-tty-write)
-    (set! %vi-shell %vi-tty-shell)
-    (set! %vi-getenv sys-getenv)
-    (set! %vi-measure (fn (_) (Term measure 0)))
-    (set! %vi-stop! (fn (_) (sys-kill (Sys getpid) (Sys sigstop))))
     (def saved (list ()))
-    (set! %vi-raw! (fn (_) (set-first! saved (Term raw-with-signals! 0))))
-    (set! %vi-cooked! (fn (_) (Term restore! 0 (first saved))))
+    (set! %vi-term
+      (Terminal make
+        (list 'write %vi-tty-write
+              'shell %vi-tty-shell
+              'getenv sys-getenv
+              'measure (fn (_) (Term measure 0))
+              'raw (fn (_) (set-first! saved (Term raw-with-signals! 0)))
+              'cooked (fn (_) (Term restore! 0 (first saved)))
+              'stop (fn (_) (sys-kill (Sys getpid) (Sys sigstop))))))
     (Sys catch-signal (Sys sigwinch))
     (Sys catch-signal (Sys sigtstp))
     (def st (guard (e (do (%vi-signals-default!) (error e))) (%vi-start argv)))
@@ -1712,13 +1703,15 @@
     (set! %vi-typed-waiting "")
     (set! %vi-drawn ())
     (%vi-input! (fn (_) (t read)) (fn (_ . ms) (t ready?)))
-    (set! %vi-sink (fn (_ s) (set! %vi-drawn (pair s %vi-drawn))))
-    (set! %vi-shell %vi-typed-shell)
-    (set! %vi-getenv (fn (_ n) (%vi-env-ref n %vi-typed-env)))
-    (set! %vi-measure (fn (_) (t dims)))
-    (set! %vi-stop! (fn (_) (t stop!)))
-    (set! %vi-raw! (fn (_) ()))
-    (set! %vi-cooked! (fn (_) ()))
+    (set! %vi-term
+      (Terminal make
+        (list 'write (fn (_ s) (set! %vi-drawn (pair s %vi-drawn)))
+              'shell %vi-typed-shell
+              'getenv (fn (_ n) (%vi-env-ref n %vi-typed-env))
+              'measure (fn (_) (t dims))
+              'raw (fn (_) ())
+              'cooked (fn (_) ())
+              'stop (fn (_) (t stop!)))))
     (%vi-start argv)))
 
 ; The module's other files, read into it here, in the order they load.

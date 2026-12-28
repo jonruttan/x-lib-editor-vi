@@ -621,9 +621,9 @@
   (fn (_)
     (%vi-bottom-clear)
     (%vi-flush!)
-    (%vi-cooked!)
+    (%vi-term cooked!)
     (%vi-show-help)
-    (%vi-raw!)
+    (%vi-term raw!)
     (%vi-hit-return "")))
 
 ; :version's answer, where busybox gives its own: the version x-lib-editor-vi was
@@ -652,13 +652,13 @@
 ; text before the first file is read
 (def %vi-startup-cmds!
   (fn (_)
-    (def exinit (%vi-getenv "EXINIT"))
+    (def exinit (%vi-term getenv "EXINIT"))
     (def cmds (if (null? exinit) (%vi-exrc-cmds) exinit))
     (if (null? cmds) () (do (vi-init-text-buffer! ()) (%vi-run-cmds cmds)))))
 
 (def %vi-exrc-cmds
   (fn (_)
-    (def home (%vi-getenv "HOME"))
+    (def home (%vi-term getenv "HOME"))
     (if (if (null? home) #t (= (byte-len home) 0)) ()
       (%vi-exrc-read (%vi-path-join home ".exrc")))))
 
@@ -722,14 +722,14 @@
   (fn (_ cmd)
     (%vi-bottom-clear)
     (%vi-flush!)
-    (%vi-cooked!)
-    (%vi-shell-ran (%vi-shell cmd))))
+    (%vi-term cooked!)
+    (%vi-shell-ran (%vi-term shell cmd))))
 
 (def %vi-shell-ran
   (fn (_ st)
     (if (= st 0) ()
       (%vi-put (%str-concat (list "\nshell returned " (%vi-num->str st) "\n\n"))))
-    (%vi-raw!)
+    (%vi-term raw!)
     (%vi-hit-return "")))
 
 ; the command run as busybox runs it, by libc's system: /bin/sh -c CMD, with
@@ -747,7 +747,7 @@
     (%vi-fds-aside! out)
     (def st (%vi-tty-shell cmd))
     (%vi-fds-back!)
-    (%vi-sink (file-read-all out))
+    (%vi-term write (file-read-all out))
     (file-unlink out)
     st))
 
