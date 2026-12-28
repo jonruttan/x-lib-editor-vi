@@ -52,6 +52,8 @@
 (import editor/vi/input Input)
 (import editor/vi/typed Typed)
 (import editor/vi/terminal Terminal)
+(import editor/vi/editing Editing ed-dot ed-count ed-mode ed-aim ed-keep-aim ed-error
+  ed-began ed-replace-at ed-open ed-line)
 (import editor/vi/view View view-top view-rows view-columns view-row view-column
   view-left view-drawn-left)
 (import editor/vi/shown Shown shown-put shown-take shown-spaces shown-current?
@@ -208,17 +210,14 @@
 (def %vi-txt Text)
 (def %vi-text "")           ; the buffer's block, read a byte at a time
 (def %vi-end 0)             ; the bytes of text in it
-(def %vi-dot 0)             ; the cursor
-(def %vi-cindex 0)          ; the column j and k aim for; -1 is the line's end
-(def %vi-keep-index #f)
-(def %vi-cmd-mode 0)        ; 0 command, 1 insert, 2 replace
-(def %vi-cmdcnt 0)
-(def %vi-cmd-error #f)
-(def %vi-editing 0)
 ; the part of the text the screen is over, made as a run starts, and its
 ; cells, whose slots are read and set where they are used
 (def %vi-view View)
 (def %vi-vw ())
+; the cursor, the count, the mode and what a command leaves for the next, made as
+; a run starts, and its cells, read and set where they are used
+(def %vi-edit Editing)
+(def %vi-ed ())
 ; what the screen shows and the output not yet written, made as a run
 ; starts, and its cells, which the refresh reads on every key
 (def %vi-scr Shown)
@@ -249,7 +248,7 @@
 (def %vi-text-init!
   (fn (_)
     (%vi-take! (%vi-txt clear!))
-    (set! %vi-dot 0)
+    (obj-set! %vi-ed ed-dot 0)
     (obj-set! %vi-vw view-top 0)))
 
 (def %vi-text-version (fn (_) %vi-version))
@@ -429,7 +428,7 @@
 
 (def %vi-indicate-error
   (fn (_)
-    (set! %vi-cmd-error #t)
+    (obj-set! %vi-ed ed-error #t)
     (if (%vi-opt? %vi-fl) (%vi-flash 10) (%vi-put %vi-bell))))
 
 (def %vi-spaces
@@ -552,7 +551,7 @@
     (def start (%vi-columns-over beg d 0))
     (match
       ((= c #\newline) start)
-      ((if (= c #\tab) (if (= %vi-cmd-mode 0) #f (vi< beg d)) #f) start)
+      ((if (= c #\tab) (if (= (obj-ref %vi-ed ed-mode) 0) #f (vi< beg d)) #f) start)
       (#t (vi- (%vi-next-column c start) 1)))))
 
 ; busybox's refresh: each row that differs from what the screen shows is
@@ -568,7 +567,7 @@
     (def sy (%vi-syntax))
     (def toggled (%vi-colours-stale? sy))
     (def full (if (%vi-window-check full?) #t toggled))
-    (%vi-sync-cursor! %vi-dot)
+    (%vi-sync-cursor! (obj-ref %vi-ed ed-dot))
     (def moved (if (= (obj-ref %vi-vw view-left) (obj-ref %vi-vw view-drawn-left)) #f #t))
     (if (%vi-rows-current? (if full #t moved)) ()
       (let ((rc (if (null? sy)
@@ -579,7 +578,7 @@
           (%vi-text-version) (obj-ref %vi-vw view-top) (%vi-opts tabstop)
           (if (null? sy) #f (Theme current)))))
     (%vi-place-cursor (obj-ref %vi-vw view-row) (obj-ref %vi-vw view-column))
-    (if %vi-keep-index () (set! %vi-cindex (vi+ (obj-ref %vi-vw view-column) (obj-ref %vi-vw view-left))))
+    (if (obj-ref %vi-ed ed-keep-aim) () (obj-set! %vi-ed ed-aim (vi+ (obj-ref %vi-vw view-column) (obj-ref %vi-vw view-left))))
     (obj-set! %vi-vw view-drawn-left (obj-ref %vi-vw view-left))))
 
 (def %vi-rows-current?
@@ -680,13 +679,13 @@
 ; busybox's format_edit_status: the mode, the file, where the cursor is
 (def %vi-edit-status
   (fn (_)
-    (def eol (%vi-end-line %vi-dot))
+    (def eol (%vi-end-line (obj-ref %vi-ed ed-dot)))
     (def cur (%vi-lines-before (vi+ eol 1)))
     (def before (if (= (byte-at %vi-text eol) #\newline) (vi- cur 1) cur))
     (def tot (vi- (vi+ cur (vi- %vi-nls before)) 1))
     (def s
       (string-append
-        (vi-bsub "-IR-" (vi% %vi-cmd-mode 4) 1) " "
+        (vi-bsub "-IR-" (vi% (obj-ref %vi-ed ed-mode) 4) 1) " "
         (%vi-files label)
         (if (= (%vi-modified) 0) "" " [Modified]")
         " " (%vi-num->str (if (vi< 0 tot) cur 0))
@@ -875,26 +874,26 @@
 (def %vi-dot-left!
   (fn (_)
     (%vi-undo-queue-commit!)
-    (if (if (vi< 0 %vi-dot) (if (= (byte-at %vi-text (vi- %vi-dot 1)) #\newline) #f #t) #f)
-      (set! %vi-dot (vi- %vi-dot 1))
+    (if (if (vi< 0 (obj-ref %vi-ed ed-dot)) (if (= (byte-at %vi-text (vi- (obj-ref %vi-ed ed-dot) 1)) #\newline) #f #t) #f)
+      (obj-set! %vi-ed ed-dot (vi- (obj-ref %vi-ed ed-dot) 1))
       ())))
 
 (def %vi-dot-right!
   (fn (_)
     (%vi-undo-queue-commit!)
-    (if (if (vi< %vi-dot (vi- %vi-end 1)) (if (= (byte-at %vi-text %vi-dot) #\newline) #f #t) #f)
-      (set! %vi-dot (vi+ %vi-dot 1))
+    (if (if (vi< (obj-ref %vi-ed ed-dot) (vi- %vi-end 1)) (if (= (byte-at %vi-text (obj-ref %vi-ed ed-dot)) #\newline) #f #t) #f)
+      (obj-set! %vi-ed ed-dot (vi+ (obj-ref %vi-ed ed-dot) 1))
       ())))
 
 ; each move ends a run of typing, as busybox's dot_* commit the undo queue
 (def %vi-dot-begin!
-  (fn (_) (%vi-undo-queue-commit!) (set! %vi-dot (%vi-begin-line %vi-dot))))
+  (fn (_) (%vi-undo-queue-commit!) (obj-set! %vi-ed ed-dot (%vi-begin-line (obj-ref %vi-ed ed-dot)))))
 (def %vi-dot-end!
-  (fn (_) (%vi-undo-queue-commit!) (set! %vi-dot (%vi-end-line %vi-dot))))
+  (fn (_) (%vi-undo-queue-commit!) (obj-set! %vi-ed ed-dot (%vi-end-line (obj-ref %vi-ed ed-dot)))))
 (def %vi-dot-next!
-  (fn (_) (%vi-undo-queue-commit!) (set! %vi-dot (%vi-next-line %vi-dot))))
+  (fn (_) (%vi-undo-queue-commit!) (obj-set! %vi-ed ed-dot (%vi-next-line (obj-ref %vi-ed ed-dot)))))
 (def %vi-dot-prev!
-  (fn (_) (%vi-undo-queue-commit!) (set! %vi-dot (%vi-prev-line %vi-dot))))
+  (fn (_) (%vi-undo-queue-commit!) (obj-set! %vi-ed ed-dot (%vi-prev-line (obj-ref %vi-ed ed-dot)))))
 
 (def %vi-blank? (fn (_ c) (if (= c #\space) #t (= c #\tab))))
 (def %vi-space?
@@ -906,9 +905,9 @@
 
 (def %vi-dot-skip-over-ws!
   (fn (self)
-    (def c (byte-at %vi-text %vi-dot))
-    (if (if (%vi-space? c) (if (= c #\newline) #f (vi< %vi-dot (vi- %vi-end 1))) #f)
-      (do (set! %vi-dot (vi+ %vi-dot 1)) (self))
+    (def c (byte-at %vi-text (obj-ref %vi-ed ed-dot)))
+    (if (if (%vi-space? c) (if (= c #\newline) #f (vi< (obj-ref %vi-ed ed-dot) (vi- %vi-end 1))) #f)
+      (do (obj-set! %vi-ed ed-dot (vi+ (obj-ref %vi-ed ed-dot) 1)) (self))
       ())))
 
 ; busybox's bound_dot: P kept inside the text
@@ -953,12 +952,12 @@
 
 (def %vi-insert-escape
   (fn (_ p)
-    (set! %vi-cmd-mode 0)
+    (obj-set! %vi-ed ed-mode 0)
     (%vi-undo-queue-commit!)
-    (set! %vi-cmdcnt 0)
+    (obj-set! %vi-ed ed-count 0)
     (%vi-end-cmd-q!)
     (%vi-stat stale!)
-    (if (if (vi< 0 %vi-dot) (if (= (byte-at %vi-text (vi- p 1)) #\newline) #f #t) #f)
+    (if (if (vi< 0 (obj-ref %vi-ed ed-dot)) (if (= (byte-at %vi-text (vi- p 1)) #\newline) #f #t) #f)
       (vi- p 1)
       p)))
 
@@ -967,10 +966,9 @@
 (def %vi-insert-backspace
   (fn (_ p)
     (match
-      ((= %vi-cmd-mode 2) (if (vi< %vi-rstart p) (do (%vi-undo-pop!) (vi- p 1)) p))
+      ((= (obj-ref %vi-ed ed-mode) 2) (if (vi< (obj-ref %vi-ed ed-replace-at) p) (do (%vi-undo-pop!) (vi- p 1)) p))
       ((vi< 0 p) (%vi-hole-delete! (vi- p 1) (vi- p 1) %vi-allow-undo-queued))
       (#t p))))
-(def %vi-rstart 0)
 
 ; ^D: the indent of P's line back to the tab stop before it
 (def %vi-insert-dedent
@@ -1054,21 +1052,20 @@
 ; Where the command started is kept for dc1, which remembers a jump; '' moves
 ; it.  An operator's motion runs as a command of its own inside this one, so
 ; the outer command's start is put back when the inner is done.
-(def %vi-orig-dot 0)
 (def %vi-do-cmd
   (fn (_ c)
-    (def outer %vi-orig-dot)
-    (set! %vi-orig-dot %vi-dot)
-    (set! %vi-keep-index #f)
-    (set! %vi-cmd-error #f)
+    (def outer (obj-ref %vi-ed ed-began))
+    (obj-set! %vi-ed ed-began (obj-ref %vi-ed ed-dot))
+    (obj-set! %vi-ed ed-keep-aim #f)
+    (obj-set! %vi-ed ed-error #f)
     (%vi-show-status-line!)
     (match
       ((%vi-cursor-key? c) (%vi-key-cmd c))
-      ((= %vi-cmd-mode 2) (%vi-replace-key c))
-      ((= %vi-cmd-mode 1) (%vi-insert-key c))
+      ((= (obj-ref %vi-ed ed-mode) 2) (%vi-replace-key c))
+      ((= (obj-ref %vi-ed ed-mode) 1) (%vi-insert-key c))
       (#t (%vi-key-cmd c)))
     (%vi-dc1 c)
-    (set! %vi-orig-dot outer)))
+    (obj-set! %vi-ed ed-began outer)))
 
 ; the keys that move the cursor in every mode: the arrows, Home, End, the
 ; pages and Delete -- codes -2 to -11, less Insert's -8
@@ -1079,7 +1076,7 @@
   (fn (_ c)
     (match
       ((= c %vi-key-insert) (%vi-start-replace!))
-      ((vi< 0 c) (set! %vi-dot (%vi-char-insert %vi-dot c %vi-allow-undo-queued)))
+      ((vi< 0 c) (obj-set! %vi-ed ed-dot (%vi-char-insert (obj-ref %vi-ed ed-dot) c %vi-allow-undo-queued)))
       (#t ()))))
 
 ; replace mode: past the end of the line it inserts; a byte replaced is taken
@@ -1088,16 +1085,16 @@
   (fn (_ c)
     (match
       ((= c %vi-key-insert) (%vi-start-insert!))
-      ((= (byte-at %vi-text %vi-dot) #\newline)
-        (do (set! %vi-cmd-mode 1) (%vi-undo-queue-commit!) (%vi-insert-key c)))
+      ((= (byte-at %vi-text (obj-ref %vi-ed ed-dot)) #\newline)
+        (do (obj-set! %vi-ed ed-mode 1) (%vi-undo-queue-commit!) (%vi-insert-key c)))
       ((vi< 0 c) (%vi-replace-char c))
       (#t ()))))
 
 (def %vi-replace-char
   (fn (_ c)
     (if (%vi-one-of? c (list #\escape #\backspace #\delete)) ()
-      (set! %vi-dot (%vi-yank-delete %vi-dot %vi-dot 0 #t %vi-allow-undo)))
-    (set! %vi-dot (%vi-char-insert %vi-dot c %vi-allow-undo-chain))))
+      (obj-set! %vi-ed ed-dot (%vi-yank-delete (obj-ref %vi-ed ed-dot) (obj-ref %vi-ed ed-dot) 0 #t %vi-allow-undo)))
+    (obj-set! %vi-ed ed-dot (%vi-char-insert (obj-ref %vi-ed ed-dot) c %vi-allow-undo-chain))))
 
 ; what every command ends with: an empty text gets its line back, the dot is
 ; kept in the text, a jump is remembered, and in command mode the dot is kept
@@ -1105,15 +1102,15 @@
 (def %vi-dc1
   (fn (_ c)
     (if (= %vi-end 0)
-      (do (%vi-char-insert 0 10 %vi-no-undo) (set! %vi-dot 0))
+      (do (%vi-char-insert 0 10 %vi-no-undo) (obj-set! %vi-ed ed-dot 0))
       ())
-    (if (= %vi-dot %vi-end) () (set! %vi-dot (%vi-bound-dot %vi-dot)))
-    (if (= %vi-dot %vi-orig-dot) () (%vi-check-context c))
-    (if (%vi-digit? c) () (set! %vi-cmdcnt 0))
-    (if (if (= (byte-at %vi-text %vi-dot) #\newline)
-          (if (vi< 0 (vi- %vi-dot (%vi-begin-line %vi-dot))) (= %vi-cmd-mode 0) #f)
+    (if (= (obj-ref %vi-ed ed-dot) %vi-end) () (obj-set! %vi-ed ed-dot (%vi-bound-dot (obj-ref %vi-ed ed-dot))))
+    (if (= (obj-ref %vi-ed ed-dot) (obj-ref %vi-ed ed-began)) () (%vi-check-context c))
+    (if (%vi-digit? c) () (obj-set! %vi-ed ed-count 0))
+    (if (if (= (byte-at %vi-text (obj-ref %vi-ed ed-dot)) #\newline)
+          (if (vi< 0 (vi- (obj-ref %vi-ed ed-dot) (%vi-begin-line (obj-ref %vi-ed ed-dot)))) (= (obj-ref %vi-ed ed-mode) 0) #f)
           #f)
-      (set! %vi-dot (vi- %vi-dot 1))
+      (obj-set! %vi-ed ed-dot (vi- (obj-ref %vi-ed ed-dot) 1))
       ())))
 
 (def %vi-digit? (fn (_ c) (if (vi< c #\0) #f (if (vi< #\9 c) #f #t))))
@@ -1130,15 +1127,15 @@
 (def %vi-repeat
   (fn (self thunk)
     (thunk)
-    (set! %vi-cmdcnt (vi- %vi-cmdcnt 1))
-    (if (vi< 0 %vi-cmdcnt) (self thunk) ())))
+    (obj-set! %vi-ed ed-count (vi- (obj-ref %vi-ed ed-count) 1))
+    (if (vi< 0 (obj-ref %vi-ed ed-count)) (self thunk) ())))
 
 ; busybox's dc_i and dc5: a change of mode ends a run of typing
 (def %vi-start-insert!
-  (fn (_) (%vi-opts newindent! -1) (set! %vi-cmd-mode 1) (%vi-undo-queue-commit!)))
+  (fn (_) (%vi-opts newindent! -1) (obj-set! %vi-ed ed-mode 1) (%vi-undo-queue-commit!)))
 
 (def %vi-start-replace!
-  (fn (_) (set! %vi-cmd-mode 2) (%vi-undo-queue-commit!) (set! %vi-rstart %vi-dot)))
+  (fn (_) (obj-set! %vi-ed ed-mode 2) (%vi-undo-queue-commit!) (obj-set! %vi-ed ed-replace-at (obj-ref %vi-ed ed-dot))))
 
 (def %vi-key-cmd
   (fn (_ c)
@@ -1208,9 +1205,9 @@
 ; the blanks for Return and +
 (def %vi-cmd-down
   (fn (_ c)
-    (def q (%vi-lines-down %vi-dot))
+    (def q (%vi-lines-down (obj-ref %vi-ed ed-dot)))
     (if (null? q) (%vi-indicate-error)
-      (do (set! %vi-dot q)
+      (do (obj-set! %vi-ed ed-dot q)
           (if (if (= c #\return) #t (= c #\+))
             (%vi-dot-skip-over-ws!)
             (%vi-to-cindex!))))))
@@ -1220,14 +1217,14 @@
     (def p (%vi-next-line q))
     (match
       ((= p (%vi-end-line q)) ())
-      ((vi< 1 %vi-cmdcnt) (do (set! %vi-cmdcnt (vi- %vi-cmdcnt 1)) (self p)))
+      ((vi< 1 (obj-ref %vi-ed ed-count)) (do (obj-set! %vi-ed ed-count (vi- (obj-ref %vi-ed ed-count) 1)) (self p)))
       (#t p))))
 
 (def %vi-cmd-up
   (fn (_ c)
-    (def q (%vi-lines-up %vi-dot))
+    (def q (%vi-lines-up (obj-ref %vi-ed ed-dot)))
     (if (null? q) (%vi-indicate-error)
-      (do (set! %vi-dot q)
+      (do (obj-set! %vi-ed ed-dot q)
           (if (= c #\-) (%vi-dot-skip-over-ws!) (%vi-to-cindex!))))))
 
 (def %vi-lines-up
@@ -1235,32 +1232,32 @@
     (def p (%vi-prev-line q))
     (match
       ((= p (%vi-begin-line q)) ())
-      ((vi< 1 %vi-cmdcnt) (do (set! %vi-cmdcnt (vi- %vi-cmdcnt 1)) (self p)))
+      ((vi< 1 (obj-ref %vi-ed ed-count)) (do (obj-set! %vi-ed ed-count (vi- (obj-ref %vi-ed ed-count) 1)) (self p)))
       (#t p))))
 
 (def %vi-to-cindex!
   (fn (_)
-    (set! %vi-dot
-      (if (= %vi-cindex -1) (%vi-end-line %vi-dot) (%vi-move-to-col %vi-dot %vi-cindex)))
-    (set! %vi-keep-index #t)))
+    (obj-set! %vi-ed ed-dot
+      (if (= (obj-ref %vi-ed ed-aim) -1) (%vi-end-line (obj-ref %vi-ed ed-dot)) (%vi-move-to-col (obj-ref %vi-ed ed-dot) (obj-ref %vi-ed ed-aim))))
+    (obj-set! %vi-ed ed-keep-aim #t)))
 
 (def %vi-cmd-digit
   (fn (_ c)
-    (if (if (= c #\0) (vi< %vi-cmdcnt 1) #f)
+    (if (if (= c #\0) (vi< (obj-ref %vi-ed ed-count) 1) #f)
       (%vi-dot-begin!)
-      (set! %vi-cmdcnt (vi+ (%vi* %vi-cmdcnt 10) (vi- c #\0))))))
+      (obj-set! %vi-ed ed-count (vi+ (%vi* (obj-ref %vi-ed ed-count) 10) (vi- c #\0))))))
 
 (def %vi-cmd-dollar
   (fn (self)
     (%vi-dot-end!)
-    (set! %vi-cmdcnt (vi- %vi-cmdcnt 1))
-    (if (vi< 0 %vi-cmdcnt) (do (%vi-dot-next!) (self)) ())
-    (set! %vi-cindex -1)
-    (set! %vi-keep-index #t)))
+    (obj-set! %vi-ed ed-count (vi- (obj-ref %vi-ed ed-count) 1))
+    (if (vi< 0 (obj-ref %vi-ed ed-count)) (do (%vi-dot-next!) (self)) ())
+    (obj-set! %vi-ed ed-aim -1)
+    (obj-set! %vi-ed ed-keep-aim #t)))
 
 (def %vi-cmd-append
   (fn (_)
-    (if (= (byte-at %vi-text %vi-dot) #\newline) () (set! %vi-dot (vi+ %vi-dot 1)))
+    (if (= (byte-at %vi-text (obj-ref %vi-ed ed-dot)) #\newline) () (obj-set! %vi-ed ed-dot (vi+ (obj-ref %vi-ed ed-dot) 1)))
     (%vi-start-insert!)))
 
 (def %vi-cmd-open-below
@@ -1274,15 +1271,15 @@
 (def %vi-cmd-open-above
   (fn (_)
     (%vi-dot-begin!)
-    (%vi-opts newindent! (%vi-get-column (vi+ %vi-dot (%vi-indent-len %vi-dot))))
+    (%vi-opts newindent! (%vi-get-column (vi+ (obj-ref %vi-ed ed-dot) (%vi-indent-len (obj-ref %vi-ed ed-dot)))))
     (%vi-cmd-open)
     (if (%vi-opt? %vi-ai) () (%vi-dot-prev!))
     (%vi-start-insert!)))
 
 (def %vi-cmd-open
   (fn (_)
-    (set! %vi-cmd-mode 1)
-    (set! %vi-dot (%vi-char-insert %vi-dot 10 %vi-allow-undo))))
+    (obj-set! %vi-ed ed-mode 1)
+    (obj-set! %vi-ed ed-dot (%vi-char-insert (obj-ref %vi-ed ed-dot) 10 %vi-allow-undo))))
 
 ; x, X and s: the byte under the cursor, or before it, COUNT times, never a
 ; newline, each chained to the one before; s goes on into insert mode
@@ -1291,18 +1288,18 @@
     (def undo (list %vi-allow-undo))
     (%vi-repeat
       (fn (_)
-        (def at (if (= c #\X) (vi- %vi-dot 1) %vi-dot))
+        (def at (if (= c #\X) (vi- (obj-ref %vi-ed ed-dot) 1) (obj-ref %vi-ed ed-dot)))
         (if (if (vi< at 0) #t (= (byte-at %vi-text at) #\newline)) ()
-          (do (set! %vi-dot at)
-              (set! %vi-dot (%vi-yank-delete %vi-dot %vi-dot 0 #t (first undo)))
+          (do (obj-set! %vi-ed ed-dot at)
+              (obj-set! %vi-ed ed-dot (%vi-yank-delete (obj-ref %vi-ed ed-dot) (obj-ref %vi-ed ed-dot) 0 #t (first undo)))
               (set-first! undo %vi-allow-undo-chain)))))
     (%vi-end-cmd-q!)
     (if (= c #\s) (%vi-start-insert!) ())))
 
 (def %vi-cmd-delete-key
   (fn (_)
-    (if (vi< %vi-dot (vi- %vi-end 1))
-      (set! %vi-dot (%vi-yank-delete %vi-dot %vi-dot 0 #t %vi-allow-undo))
+    (if (vi< (obj-ref %vi-ed ed-dot) (vi- %vi-end 1))
+      (obj-set! %vi-ed ed-dot (%vi-yank-delete (obj-ref %vi-ed ed-dot) (obj-ref %vi-ed ed-dot) 0 #t %vi-allow-undo))
       ())))
 
 ; busybox's get_motion_char: the key after an operator, a count typed before
@@ -1312,18 +1309,18 @@
     (def c (%vi-get-one-char))
     (if (if (%vi-digit? c) (if (= c #\0) #f #t) #f)
       (%vi-motion-count c 0)
-      (do (if (= c #\0) (set! %vi-cmdcnt 0) ()) c))))
+      (do (if (= c #\0) (obj-set! %vi-ed ed-count 0) ()) c))))
 
 (def %vi-motion-count
   (fn (self c cnt)
     (if (%vi-digit? c)
       (self (%vi-get-one-char) (vi+ (%vi* cnt 10) (vi- c #\0)))
-      (do (set! %vi-cmdcnt (%vi* (if (= %vi-cmdcnt 0) 1 %vi-cmdcnt) cnt)) c))))
+      (do (obj-set! %vi-ed ed-count (%vi* (if (= (obj-ref %vi-ed ed-count) 0) 1 (obj-ref %vi-ed ed-count)) cnt)) c))))
 
 (def %vi-cmd-escape
   (fn (_)
-    (if (= %vi-cmd-mode 0) (%vi-indicate-error) ())
-    (set! %vi-cmd-mode 0)
+    (if (= (obj-ref %vi-ed ed-mode) 0) (%vi-indicate-error) ())
+    (obj-set! %vi-ed ed-mode 0)
     (%vi-undo-queue-commit!)
     (%vi-end-cmd-q!)
     (%vi-stat stale!)))
@@ -1333,7 +1330,7 @@
   (fn (_)
     (def c (%vi-get-one-char))
     (match
-      ((= c #\Q) (do (set! %vi-editing 0) (%vi-files last!)))
+      ((= c #\Q) (do (obj-set! %vi-ed ed-open 0) (%vi-files last!)))
       ((if (= c #\Z) #f #t) (%vi-indicate-error))
       ((= (%vi-modified) 0) (%vi-zz-ends))
       ((if (%vi-files read-only?) (if (null? (%vi-files name)) #f #t) #f)
@@ -1353,7 +1350,7 @@
     (if (vi< 0 more)
       (do (%vi-modified! 0)
           (%vi-status-line-bold! (string-append (%vi-num->str more) " more file(s) to edit")))
-      (set! %vi-editing 0))))
+      (obj-set! %vi-ed ed-open 0))))
 
 ; --- files ------------------------------------------------------------------
 
@@ -1435,7 +1432,7 @@
 ; busybox's edit_file: NAME read, then keys until a command ends the editing
 (def %vi-edit-file
   (fn (_ name)
-    (set! %vi-editing 1)
+    (obj-set! %vi-ed ed-open 1)
     (%vi-term raw!)
     (obj-set! %vi-vw view-rows 24)
     (obj-set! %vi-vw view-columns 80)
@@ -1459,15 +1456,15 @@
 
 (def %vi-reset!
   (fn (_)
-    (set! %vi-cmd-mode 0)
-    (set! %vi-cmdcnt 0)
+    (obj-set! %vi-ed ed-mode 0)
+    (obj-set! %vi-ed ed-count 0)
     (obj-set! %vi-vw view-left 0)))
 
 ; one key at a time while the editing lasts; answers nil, or the Err that
 ; ended the input
 (def %vi-keys
   (fn (self ended)
-    (if (if (vi< 0 %vi-editing) (null? ended) #f)
+    (if (if (vi< 0 (obj-ref %vi-ed ed-open)) (null? ended) #f)
       (self (%vi-one-key))
       ended)))
 
@@ -1518,7 +1515,7 @@
 (def %vi-restart!
   (fn (_)
     (obj-set! %vi-vw view-top 0)
-    (set! %vi-dot 0)
+    (obj-set! %vi-ed ed-dot 0)
     (%vi-reset!)
     (%vi-reps clear!)
     (%vi-redraw! #f)
@@ -1537,11 +1534,8 @@
     (set! %vi-stat (Status make))
     (set! %vi-stat-cells (%vi-stat cells))
     (set! %vi-regs (Registers make))
-    (set! %vi-cur-line -1)
-    (set! %vi-cindex 0)
-    (set! %vi-keep-index #f)
-    (set! %vi-cmd-error #f)
-    (set! %vi-rstart 0)
+    (set! %vi-edit (Editing make))
+    (set! %vi-ed (%vi-edit cells))
     (set! %vi-search (Search make))
     (%vi-options-init!)
     (%vi-undo-init!)

@@ -85,17 +85,17 @@
 
 (def %vi-search-count
   (fn (self dir pat)
-    (def q (%vi-char-search (vi+ %vi-dot dir) pat dir #f))
-    (if (vi< q 0) (%vi-search-round dir pat) (set! %vi-dot q))
-    (set! %vi-cmdcnt (vi- %vi-cmdcnt 1))
-    (if (vi< 0 %vi-cmdcnt) (self dir pat) ())))
+    (def q (%vi-char-search (vi+ (obj-ref %vi-ed ed-dot) dir) pat dir #f))
+    (if (vi< q 0) (%vi-search-round dir pat) (obj-set! %vi-ed ed-dot q))
+    (obj-set! %vi-ed ed-count (vi- (obj-ref %vi-ed ed-count) 1))
+    (if (vi< 0 (obj-ref %vi-ed ed-count)) (self dir pat) ())))
 
 (def %vi-search-round
   (fn (_ dir pat)
     (def q (%vi-char-search (if (vi< 0 dir) 0 (vi- %vi-end 1)) pat dir #f))
     (if (vi< q 0)
-      (do (set! %vi-cmdcnt 0) (%vi-status-line-bold! "Pattern not found"))
-      (do (set! %vi-dot q)
+      (do (obj-set! %vi-ed ed-count 0) (%vi-status-line-bold! "Pattern not found"))
+      (do (obj-set! %vi-ed ed-dot q)
           (%vi-status-line-bold!
             (if (vi< 0 dir) "search hit BOTTOM, continuing at TOP"
               "search hit TOP, continuing at BOTTOM"))))))
@@ -147,7 +147,7 @@
 ; where it stopped, or nil when a mark or a pattern failed.
 (def %vi-get-one-address
   (fn (_ ts i)
-    (%vi-address-from ts i #f (%vi-count-lines 0 %vi-dot) 0)))
+    (%vi-address-from ts i #f (%vi-count-lines 0 (obj-ref %vi-ed ed-dot)) 0)))
 
 (def %vi-address-from
   (fn (self ts i got addr sign)
@@ -189,7 +189,7 @@
     (if (= body 1) () (%vi-search pattern! (vi-bsub text 0 body)))
     (def dir (if (= c #\/) 1 -1))
     (def pat (%vi-search text))
-    (def from (if (= c #\/) (%vi-next-line %vi-dot) (%vi-begin-line %vi-dot)))
+    (def from (if (= c #\/) (%vi-next-line (obj-ref %vi-ed ed-dot)) (%vi-begin-line (obj-ref %vi-ed ed-dot))))
     (def found (%vi-address-find from pat dir))
     (if (vi< found 0)
       (do (%vi-status-line-bold! "Pattern not found") ())
@@ -213,10 +213,10 @@
 ; bit 0 an address given and bit 1 two, or nil on an error.
 (def %vi-get-address
   (fn (_ buf i)
-    (def save %vi-dot)
+    (def save (obj-ref %vi-ed ed-dot))
     (def r (%vi-addresses (%vi-ex-tokens (vi-bsub buf i (vi- (byte-len buf) i)))
              i #t -1 -1 0))
-    (set! %vi-dot save)
+    (obj-set! %vi-ed ed-dot save)
     r))
 
 (def %vi-addresses
@@ -230,7 +230,7 @@
         (self (rest ts) next #f 1 (%vi-count-lines 0 (vi- %vi-end 1)) 3))
       (want-addr? (%vi-address-next self ts i b e got))
       ((if (= c #\,) #t (= c #\;))
-        (do (if (= c #\;) (set! %vi-dot (%vi-find-line e)) ())
+        (do (if (= c #\;) (obj-set! %vi-ed ed-dot (%vi-find-line e)) ())
             (self (rest ts) next #t b e got)))
       (#t (list i b e got)))))
 
@@ -258,7 +258,7 @@
     (if (if (vi< s (byte-len buf)) (if (= (byte-at buf s) #\") #f #t) #f)
       (%vi-colon-addressed buf (%vi-get-address buf s))
       ())
-    (set! %vi-dot (%vi-bound-dot %vi-dot))))
+    (obj-set! %vi-ed ed-dot (%vi-bound-dot (obj-ref %vi-ed ed-dot)))))
 
 (def %vi-colon-addressed
   (fn (_ buf a)
@@ -302,10 +302,10 @@
     (def c0 (%vi-byte-of cmd 0))
     (match
       ((= (byte-len cmd) 0)
-        (if (vi< e 0) () (do (set! %vi-dot (%vi-find-line e)) (%vi-dot-skip-over-ws!))))
+        (if (vi< e 0) () (do (obj-set! %vi-ed ed-dot (%vi-find-line e)) (%vi-dot-skip-over-ws!))))
       ((= c0 #\!) (%vi-colon-shell buf (%vi-part parts 6) got?))
       ((if (= c0 #\=) (= (byte-len cmd) 1) #f)
-        (%vi-status-line! (%vi-num->str (if got? e (%vi-count-lines 0 %vi-dot)))))
+        (%vi-status-line! (%vi-num->str (if got? e (%vi-count-lines 0 (obj-ref %vi-ed ed-dot))))))
       ((%vi-prefix? cmd "delete") (%vi-colon-delete got? q r))
       ((%vi-prefix? cmd "edit") (%vi-colon-edit cmd args force?))
       ((%vi-prefix? cmd "file") (%vi-colon-file args e))
@@ -346,13 +346,13 @@
 ; the line Q through R as the current line when no address was given
 (def %vi-or-this-line
   (fn (_ got? q r)
-    (if got? (pair q r) (pair (%vi-begin-line %vi-dot) (%vi-end-line %vi-dot)))))
+    (if got? (pair q r) (pair (%vi-begin-line (obj-ref %vi-ed ed-dot)) (%vi-end-line (obj-ref %vi-ed ed-dot))))))
 
 ; :d -- the lines into the register and out
 (def %vi-colon-delete
   (fn (_ got? q r)
     (def qr (%vi-or-this-line got? q r))
-    (set! %vi-dot (%vi-yank-delete (first qr) (rest qr) 1 #t %vi-allow-undo))
+    (obj-set! %vi-ed ed-dot (%vi-yank-delete (first qr) (rest qr) 1 #t %vi-allow-undo))
     (%vi-dot-skip-over-ws!)))
 
 ; :ya -- the lines into the register, counted on the status line
@@ -391,21 +391,21 @@
     (def c (%vi-byte-of cmd 0))
     (def more (%vi-files left))
     (match
-      (force? (do (if (= c #\q) (%vi-files last!) ()) (set! %vi-editing 0)))
+      (force? (do (if (= c #\q) (%vi-files last!) ()) (obj-set! %vi-ed ed-open 0)))
       ((vi< 0 (%vi-modified))
         (%vi-status-line-bold! (string-append "No write since last change (:" cmd "! overrides)")))
       ((if (= c #\q) (vi< 0 more) #f)
         (%vi-status-line-bold! (string-append (%vi-num->str more) " more file(s) to edit")))
       ((if (= c #\n) (vi< more 1) #f) (%vi-status-line-bold! "No more files to edit"))
       ((if (= c #\p) (vi< (%vi-files at) 1) #f) (%vi-status-line-bold! "No previous files to edit"))
-      (#t (do (if (= c #\p) (%vi-files back!) ()) (set! %vi-editing 0))))))
+      (#t (do (if (= c #\p) (%vi-files back!) ()) (obj-set! %vi-ed ed-open 0))))))
 
 ; :rew -- back to the first file
 (def %vi-colon-rewind
   (fn (_ cmd force?)
     (if (if (vi< 0 (%vi-modified)) (if force? #f #t) #f)
       (%vi-status-line-bold! (string-append "No write since last change (:" cmd "! overrides)"))
-      (do (%vi-files rewind!) (set! %vi-editing 0)))))
+      (do (%vi-files rewind!) (obj-set! %vi-ed ed-open 0)))))
 
 ; :f -- the file's status again, or a new name for it
 (def %vi-colon-file
@@ -455,7 +455,7 @@
     (def size (vi-init-text-buffer! name))
     (%vi-regs clear! (Registers line))
     (%vi-regs clear! (%vi-regs current))
-    (set! %vi-cur-line -1)
+    (obj-set! %vi-ed ed-line -1)
     (%vi-status-line!
       (%str-concat
         (list "'" name "'" (if (vi< size 0) " [New file]" "")
@@ -474,7 +474,7 @@
 
 (def %vi-read-name
   (fn (_ name e got?)
-    (def q0 (if (= e 0) 0 (%vi-next-line (if got? (%vi-find-line e) %vi-dot))))
+    (def q0 (if (= e 0) 0 (%vi-next-line (if got? (%vi-find-line e) (obj-ref %vi-ed ed-dot)))))
     (def q (if (if (= e 0) #f (= q0 (vi- %vi-end 1))) (vi+ q0 1) q0))
     (def num (vi+ (%vi-count-lines 0 q) (if (= q %vi-end) 1 0)))
     (def size (%vi-file-insert name q #f))
@@ -484,7 +484,7 @@
               (list "'" name "'" (if (%vi-files read-only?) " [Readonly]" "")
                     " " (%vi-num->str (%vi-count-lines q (vi+ q (vi- size 1)))) "L, "
                     (%vi-num->str size) "C")))
-          (set! %vi-dot (%vi-find-line num))))))
+          (obj-set! %vi-ed ed-dot (%vi-find-line num))))))
 
 ; :w :wq :wn :x -- the range into a file.  A name given must not be another
 ; file already there unless forced; a read-only file is written only when
@@ -538,13 +538,13 @@
     (def c1 (%vi-byte-of cmd 1))
     (def more (%vi-files left))
     (match
-      ((= c1 #\n) (set! %vi-editing 0))
+      ((= c1 #\n) (obj-set! %vi-ed ed-open 0))
       ((if (= (%vi-byte-of cmd 0) #\x) #t (= c1 #\q))
         (match
           ((if (vi< 0 more) (if force? #f #t) #f)
             (%vi-status-line-bold! (string-append (%vi-num->str more) " more file(s) to edit")))
           (#t (do (if (vi< 0 more) (%vi-files last!) ())
-                  (set! %vi-editing 0)))))
+                  (obj-set! %vi-ed ed-open 0)))))
       (#t ()))))
 
 ; :s/find/replace/g -- the pattern replaced on each line of the range, the
@@ -575,7 +575,7 @@
 
 (def %vi-substitute-lines
   (fn (_ got? range? b e q find repl g?)
-    (def here (%vi-begin-line %vi-dot))
+    (def here (%vi-begin-line (obj-ref %vi-ed ed-dot)))
     (def from (if got? q here))
     (def first-line (if got? (if range? b e) (%vi-count-lines 0 here)))
     (def last-line (if got? e first-line))
@@ -608,7 +608,7 @@
     (%vi-hole-delete! found (vi- (vi+ found (byte-len find)) 1)
       (if (= subs 0) %vi-allow-undo %vi-allow-undo-chain))
     (if (vi< 0 (byte-len repl)) (%vi-string-insert! found repl %vi-allow-undo-chain) ())
-    (set! %vi-dot ls)
+    (obj-set! %vi-ed ed-dot ls)
     (def lines2 (if (= last i) lines (vi+ lines 1)))
     (def after (vi+ found (byte-len repl)))
     (if (if g? (vi< after (%vi-end-line ls)) #f)
