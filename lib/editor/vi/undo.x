@@ -112,11 +112,6 @@
 
 ; --- . ----------------------------------------------------------------------
 
-; busybox's modifying_cmds: the commands . can repeat
-(def %vi-modifying-cmds
-  (list #\a #\A #\c #\C #\d #\D #\i #\I #\J #\o #\O #\p #\P #\r #\R #\s
-        #\x #\X #\< #\> #\~))
-
 ; the run's keys for ., editor/vi/repeat, and its cells, read on every key
 ; with no send; made as the run starts
 (def %vi-reps Repeat)
@@ -134,8 +129,7 @@
     (if (match
           ((if (repeat-quiet? %vi-reps-cells) #f #t) #f)
           ((if (= (obj-ref %vi-ed ed-mode) 0) #f #t) #f)
-          ((if (vi< 0 c) (vi< c #\delete) #f) (%vi-one-of? c %vi-modifying-cmds))
-          (#t #f))
+          (#t (not (null? (keytable-at %vi-kt c kt-repeats)))))
       (%vi-reps start! c (obj-ref %vi-ed ed-count))
       ())))
 
