@@ -52,6 +52,7 @@
 (import editor/vi/input Input)
 (import editor/vi/typed Typed)
 (import editor/vi/terminal Terminal)
+(import editor/vi/keytable Keytable keytable-at kt-command kt-motion kt-repeats kt-jumps)
 (import editor/vi/editing Editing ed-dot ed-count ed-mode ed-aim ed-keep-aim ed-error
   ed-began ed-replace-at ed-open ed-line)
 (import editor/vi/view View view-top view-rows view-columns view-row view-column
@@ -218,6 +219,8 @@
 ; a run starts, and its cells, read and set where they are used
 (def %vi-edit Editing)
 (def %vi-ed ())
+; what each key does, the cells of the run's Keytable, asked on every key
+(def %vi-kt ())
 ; what the screen shows and the output not yet written, made as a run
 ; starts, and its cells, which the refresh reads on every key
 (def %vi-scr Shown)
@@ -1137,69 +1140,14 @@
 (def %vi-start-replace!
   (fn (_) (obj-set! %vi-ed ed-mode 2) (%vi-undo-queue-commit!) (obj-set! %vi-ed ed-replace-at (obj-ref %vi-ed ed-dot))))
 
+; a key in command mode: what the run's key table has for it
 (def %vi-key-cmd
   (fn (_ c)
-    (match
-      ((= c #\null) ())
-      ((%vi-one-of? c (list #\h %vi-key-left #\backspace #\delete))
-        (%vi-repeat %vi-dot-left!))
-      ((%vi-one-of? c (list #\l #\space %vi-key-right))
-        (%vi-repeat %vi-dot-right!))
-      ((%vi-one-of? c (list #\j vi-key-down #\newline #\return #\+))
-        (%vi-cmd-down c))
-      ((%vi-one-of? c (list #\k vi-key-up #\-)) (%vi-cmd-up c))
-      ((%vi-digit? c) (%vi-cmd-digit c))
-      ((if (= c #\$) #t (= c vi-key-end)) (%vi-cmd-dollar))
-      ((= c vi-key-home) (%vi-dot-begin!))
-      ((if (= c #\i) #t (= c %vi-key-insert)) (%vi-start-insert!))
-      ((= c #\a) (%vi-cmd-append))
-      ((= c #\A) (do (%vi-dot-end!) (%vi-cmd-append)))
-      ((= c #\I) (do (%vi-dot-begin!) (%vi-dot-skip-over-ws!) (%vi-start-insert!)))
-      ((= c #\o) (%vi-cmd-open-below))
-      ((= c #\O) (%vi-cmd-open-above))
-      ((%vi-one-of? c (list #\x #\X #\s)) (%vi-cmd-x c))
-      ((= c %vi-key-delete) (%vi-cmd-delete-key))
-      ((%vi-one-of? c (list #\c #\d #\y #\Y)) (%vi-cmd-cdy c))
-      ((%vi-one-of? c (list #\< #\>)) (%vi-cmd-shift c))
-      ((%vi-one-of? c (list #\p #\P)) (%vi-cmd-put c))
-      ((= c #\") (%vi-cmd-name-reg))
-      ((= c #\m) (%vi-cmd-mark))
-      ((= c #\') (%vi-cmd-goto-mark))
-      ((= c #\r) (%vi-cmd-r))
-      ((= c #\R) (%vi-start-replace!))
-      ((= c #\J) (%vi-cmd-J))
-      ((= c #\~) (%vi-cmd-tilde))
-      ((%vi-one-of? c (list #\D #\C)) (%vi-cmd-DC c))
-      ((= c #\U) (%vi-cmd-U))
-      ((= c #\:) (%vi-colon (%vi-get-input-line ":")))
-      ((if (= c (%vi-ctrl #\L)) #t (= c (%vi-ctrl #\R))) (%vi-redraw! #t))
-      ((= c (%vi-ctrl #\G)) (%vi-stat stale!))
-      ((= c #\escape) (%vi-cmd-escape))
-      ((= c #\Z) (%vi-cmd-z))
-      ((= c #\w) (%vi-cmd-w))
-      ((%vi-one-of? c (list #\b #\e)) (%vi-cmd-be c))
-      ((%vi-one-of? c (list #\W #\B #\E)) (%vi-cmd-wbe-blank c))
-      ((%vi-one-of? c (list #\f #\F #\t #\T)) (%vi-cmd-find c))
-      ((%vi-one-of? c (list #\; #\,)) (%vi-cmd-refind c))
-      ((= c #\G) (%vi-cmd-G))
-      ((= c #\g) (%vi-cmd-g))
-      ((%vi-one-of? c (list #\H #\L)) (%vi-cmd-HL c))
-      ((= c #\M) (%vi-cmd-M))
-      ((= c #\^) (%vi-cmd-caret))
-      ((= c #\|) (%vi-cmd-bar))
-      ((= c #\%) (%vi-cmd-percent))
-      ((%vi-one-of? c (list #\{ #\})) (%vi-cmd-paragraph c))
-      ((%vi-one-of? c (list (%vi-ctrl #\B) (%vi-ctrl #\F) (%vi-ctrl #\U) (%vi-ctrl #\D)
-                            (%vi-ctrl #\Y) (%vi-ctrl #\E) vi-key-page-up vi-key-page-down))
-        (%vi-cmd-scroll c))
-      ((= c #\z) (%vi-cmd-z-scroll))
-      ((%vi-one-of? c (list #\/ #\?)) (%vi-cmd-search c))
-      ((= c #\n) (%vi-search-again 1))
-      ((= c #\N) (%vi-search-again -1))
-      ((= c #\u) (%vi-undo-pop!))
-      ((= c #\.) (%vi-cmd-dot))
-      (#t (do (%vi-not-implemented (bytes->str (list (vi& c 255))))
-              (%vi-end-cmd-q!))))))
+    (def run (keytable-at %vi-kt c kt-command))
+    (if (null? run)
+      (do (%vi-not-implemented (bytes->str (list (vi& c 255))))
+          (%vi-end-cmd-q!))
+      (run c))))
 
 ; j, Return, + and the arrow: down a line, to the column aimed at, or past
 ; the blanks for Return and +
@@ -1546,7 +1494,8 @@
 ; usage, both ending at once; -R reads every file read-only; each -c is run
 ; when the first file is in
 (def %vi-start
-  (fn (_ argv)
+  (fn (_ argv keys)
+    (set! %vi-kt (keys cells))
     (def o (%vi-parse argv))
     (match
       ((Opts on? o "-H") (do (%vi-show-help) (%vi-usage)))
@@ -1596,9 +1545,10 @@
     (file-write 2 "vi: can't read user input\n")
     1))
 
-; the applet: keys from the terminal on stdin, the screen to stdout
+; the applet: keys from the terminal on stdin, the screen to stdout, each key
+; doing what the Keytable KEYS says
 (def cu-vi
-  (fn (_ argv . stdin)
+  (fn (_ argv keys)
     (cu-stdin-to-command!)
     (%vi-input! %vi-tty-read %vi-tty-ready?)
     (def saved (list ()))
@@ -1613,7 +1563,7 @@
               'stop (fn (_) (sys-kill (Sys getpid) (Sys sigstop))))))
     (Sys catch-signal (Sys sigwinch))
     (Sys catch-signal (Sys sigtstp))
-    (def st (guard (e (do (%vi-signals-default!) (error e))) (%vi-start argv)))
+    (def st (guard (e (do (%vi-signals-default!) (error e))) (%vi-start argv keys)))
     (%vi-signals-default!)
     st))
 
@@ -1689,7 +1639,7 @@
 (def %vi-script Typed)
 
 (def vi-typed
-  (fn (_ argv bursts rows cols)
+  (fn (_ argv bursts rows cols . keys)
     (def t
       (Typed make %vi-typed-waiting bursts (if (= rows 0) () (pair cols rows))
         %vi-signals!))
@@ -1706,7 +1656,7 @@
               'raw (fn (_) ())
               'cooked (fn (_) ())
               'stop (fn (_) (t stop!)))))
-    (%vi-start argv)))
+    (%vi-start argv (if (null? keys) %vi-busybox-keys (first keys)))))
 
 ; The module's other files, read into it here, in the order they load.
 (include-once "./move.x")
@@ -1715,16 +1665,38 @@
 (include-once "./set.x")
 (include-once "./undo.x")
 (include-once "./syntax.x")
+(include-once "./bindings.x")
 
 (def-class Vi ()
-  (doc "busybox's vi (editors/vi.c): its screen, its keys, its messages."
-    (see main))
+  (doc "busybox's vi (editors/vi.c): its screen, its keys, its messages. A Vi is one an editor built on it may add keys to."
+    (example "(let ((v (Vi make))) ((v keys) jumps! (list 42)) (list ((v keys) jumps? 42) (((Vi make) keys) jumps? 42)))" "(#t #f)")
+    (see main) (see make) (see keys))
+
+  keys      ; what each key does, a Keytable of its own
+
   (static
     (method main (self (param argv LIST "The command line after the program's name, as strings"))
       (doc "vi on the terminal: the keys from standard input, the screen to standard output, each FILE of ARGV edited in turn, with -c CMD, -R and -H as busybox takes them."
         (returns INTEGER "The exit status")
         (sample "(Vi main (list \"notes.txt\"))" "0"))
-      (cu-vi argv))))
+      (cu-vi argv %vi-busybox-keys))
+
+    (method make (self)
+      (doc "A vi whose keys do as busybox's, until they are changed; changing them changes no other."
+        (returns Vi "New vi"))
+      (new-from self (list 'keys (%vi-busybox-keys copy)))))
+
+  (method keys (self)
+    (doc "What each key does in this vi's command mode, to add to or change before it runs."
+      (returns Keytable "The keys")
+      (example "(null? (((Vi make) keys) command 113))" "#t"))
+    (field 'keys))
+
+  (method run (self (param argv LIST "The command line after the program's name, as strings"))
+    (doc "This vi on the terminal, as Vi main."
+      (returns INTEGER "The exit status")
+      (sample "((Vi make) run (list \"notes.txt\"))" "0"))
+    (cu-vi argv (field 'keys))))
 
 (provide editor/vi/editor Vi vi% vi& vi+ vi- vi-bsub vi-bundle-version vi-dim vi-in?
   vi-init-g! vi-init-text-buffer! vi-key-down vi-key-end vi-key-home

@@ -25,40 +25,56 @@
 
 ; busybox's find_range: the motion typed after the operator CMD run from the
 ; cursor, answering (TYPE P . Q) -- the range P through Q and its register
-; type -- or nil when the motion made none
+; type -- or nil when the motion made none.  How a key moves is the key
+; table's: a function of the operator, the key and where the cursor was.
 (def %vi-find-range
   (fn (_ cmd)
     (def p (obj-ref %vi-ed ed-dot))
     (def c (if (= cmd #\Y) 121 (%vi-get-motion-char)))
-    (def type (%vi-range-motion cmd c p))
-    (if (= type -1)
-      (do (if (= c #\escape) () (%vi-indicate-error)) ())
-      (%vi-range-ends type c (vi-min p (obj-ref %vi-ed ed-dot)) (vi-max p (obj-ref %vi-ed ed-dot))))))
+    (def motion (keytable-at %vi-kt c kt-motion))
+    (def range (if (null? motion) () (motion cmd c p)))
+    (if (null? range) (if (= c #\escape) () (%vi-indicate-error)) ())
+    range))
 
-; the motion C run for the operator CMD from P, answering the range's type,
-; -1 for none; the cursor is left at the range's other end
-(def %vi-range-motion
+; the range from P to the cursor, whichever comes first
+(def %vi-range-of
+  (fn (_ type p)
+    (def dot (obj-ref %vi-ed ed-dot))
+    (pair type (pair (vi-min p dot) (vi-max p dot)))))
+
+; the motion C run from P, and its range, both ends in it; nil when the cursor
+; stayed
+(def %vi-range-moved
+  (fn (_ type c p)
+    (%vi-do-cmd c)
+    (if (= p (obj-ref %vi-ed ed-dot)) () (%vi-range-of type p))))
+
+; RANGE less its last byte: a motion that stops short of its target
+(def %vi-range-short
+  (fn (_ range)
+    (if (null? range) ()
+      (pair (first range) (pair (first (rest range)) (vi- (rest (rest range)) 1))))))
+
+(def %vi-range-through (fn (_ cmd c p) (%vi-range-moved 0 c p)))
+(def %vi-range-before (fn (_ cmd c p) (%vi-range-short (%vi-range-moved 0 c p))))
+(def %vi-range-found (fn (_ cmd c p) (%vi-range-short (%vi-range-moved 2 c p))))
+
+; whole lines, from P's to the one the motion C reached
+(def %vi-range-whole
   (fn (_ cmd c p)
-    (match
-      ((if (if (= cmd #\Y) #t (= cmd c)) (%vi-one-of? c (list #\c #\d #\y #\> #\<)) #f)
-        (%vi-range-lines))
-      ((%vi-one-of? c (list #\^ #\% #\$ #\0 #\b #\B #\e #\E #\f #\F #\t #\T #\h #\n #\N #\/ #\?
-                            #\| #\{ #\} #\backspace #\delete))
-        (do (%vi-do-cmd c)
-            (if (= p (obj-ref %vi-ed ed-dot)) -1 (if (%vi-one-of? c (list #\n #\N #\/ #\?)) 2 0))))
-      ((%vi-one-of? c (list #\w #\W)) (%vi-range-words cmd c p))
-      ((%vi-one-of? c (list #\G #\H #\L #\+ #\- #\g #\j #\k #\' #\return #\newline))
-        (do (%vi-do-cmd c) (if (obj-ref %vi-ed ed-error) -1 1)))
-      ((%vi-one-of? c (list #\space #\l)) (%vi-range-right c p))
-      (#t -1))))
+    (%vi-do-cmd c)
+    (if (obj-ref %vi-ed ed-error) () (%vi-range-of 1 p))))
 
-; dd cc yy << >>: whole lines, COUNT of them
+; dd cc yy << >> and Y: whole lines, COUNT of them; an operator after another
+; is no motion
+(def %vi-range-doubled
+  (fn (_ cmd c p)
+    (if (if (= cmd #\Y) #t (= cmd c)) (%vi-range-lines cmd p) ())))
+
 (def %vi-range-lines
-  (fn (_)
+  (fn (_ cmd p)
     (obj-set! %vi-ed ed-count (vi- (obj-ref %vi-ed ed-count) 1))
-    (if (vi< 0 (obj-ref %vi-ed ed-count))
-      (do (%vi-do-cmd 106) (if (obj-ref %vi-ed ed-error) -1 1))
-      1)))
+    (if (vi< 0 (obj-ref %vi-ed ed-count)) (%vi-range-whole cmd 106 p) (%vi-range-of 1 p))))
 
 ; w and W as a range: up to the next word, the blanks after the last word left
 ; out, and for all but c the blanks up to a newline too
@@ -74,7 +90,7 @@
     (if (match ((= cmd #\c) #f) ((= (obj-ref %vi-ed ed-dot) t) #f) (#t (if (= (%vi-byte (obj-ref %vi-ed ed-dot)) #\newline) #f #t)))
       (obj-set! %vi-ed ed-dot t)
       ())
-    2))
+    (%vi-range-of 2 p)))
 
 ; the cursor back over spaces toward P; answers the place just before the
 ; last newline passed, or where it started
@@ -89,24 +105,17 @@
 ; l and space as a range: COUNT bytes, the last left out when the line ended
 ; first
 (def %vi-range-right
-  (fn (_ c p)
+  (fn (_ cmd c p)
     (def n (if (= (obj-ref %vi-ed ed-count) 0) 1 (obj-ref %vi-ed ed-count)))
     (%vi-do-cmd c)
     (if (= n (vi- (obj-ref %vi-ed ed-dot) p)) (obj-set! %vi-ed ed-dot (vi- (obj-ref %vi-ed ed-dot) 1)) ())
-    0))
+    (%vi-range-of 0 p)))
 
-; the ends of a range from P to Q: a motion that stops short of its target
-; leaves the target out, and { } take whole lines when they start and end a
-; line
-(def %vi-range-ends
-  (fn (_ type c p q)
-    (match
-      ((if (vi< p q)
-         (%vi-one-of? c (list #\^ #\0 #\b #\B #\F #\T #\h #\n #\N #\/ #\? #\| #\backspace #\delete))
-         #f)
-        (pair type (pair p (vi- q 1))))
-      ((if (vi< p q) (%vi-one-of? c (list #\{ #\})) #f) (%vi-range-braces p q))
-      (#t (pair type (pair p q))))))
+; { and }: whole lines when they start and end a line
+(def %vi-range-paragraph
+  (fn (_ cmd c p)
+    (def range (%vi-range-moved 0 c p))
+    (if (null? range) () (%vi-range-braces (first (rest range)) (rest (rest range))))))
 
 (def %vi-range-braces
   (fn (_ p q)
@@ -286,9 +295,8 @@
 ; and the one before that 27
 (def %vi-check-context
   (fn (_ c)
-    (if (%vi-one-of? c (list #\: #\% #\{ #\} #\' #\G #\H #\L #\M #\z #\/ #\? #\N #\n))
-      (%vi-marks jumped! (obj-ref %vi-ed ed-dot))
-      ())))
+    (if (null? (keytable-at %vi-kt c kt-jumps)) ()
+      (%vi-marks jumped! (obj-ref %vi-ed ed-dot)))))
 
 (def %vi-swap-context
   (fn (_ p)
