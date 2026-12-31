@@ -100,7 +100,7 @@
   (fn (_ e)
     (def type (first e))
     (if (if (= type %vi-u-del) #t (= type %vi-u-ins))
-      (do (set! %vi-dot (first (rest e))) (%vi-refresh! #f))
+      (do (obj-set! %vi-ed ed-dot (first (rest e))) (%vi-refresh! #f))
       ())))
 
 (def %vi-undo-said
@@ -133,15 +133,15 @@
   (fn (_ c)
     (if (match
           ((if (repeat-quiet? %vi-reps-cells) #f #t) #f)
-          ((if (= %vi-cmd-mode 0) #f #t) #f)
+          ((if (= (obj-ref %vi-ed ed-mode) 0) #f #t) #f)
           ((if (vi< 0 c) (vi< c #\delete) #f) (%vi-one-of? c %vi-modifying-cmds))
           (#t #f))
-      (%vi-reps start! c %vi-cmdcnt)
+      (%vi-reps start! c (obj-ref %vi-ed ed-count))
       ())))
 
 ; .: the kept keys given back to be read again, a count before them -- the
 ; one typed now, or the one the command had
 (def %vi-cmd-dot
   (fn (_)
-    (def n (%vi-reps count! %vi-cmdcnt))
+    (def n (%vi-reps count! (obj-ref %vi-ed ed-count)))
     (if (null? n) () (%vi-reps play! (%vi-bytes-of (%vi-num->str n) 0)))))

@@ -28,12 +28,12 @@
 ; type -- or nil when the motion made none
 (def %vi-find-range
   (fn (_ cmd)
-    (def p %vi-dot)
+    (def p (obj-ref %vi-ed ed-dot))
     (def c (if (= cmd #\Y) 121 (%vi-get-motion-char)))
     (def type (%vi-range-motion cmd c p))
     (if (= type -1)
       (do (if (= c #\escape) () (%vi-indicate-error)) ())
-      (%vi-range-ends type c (vi-min p %vi-dot) (vi-max p %vi-dot)))))
+      (%vi-range-ends type c (vi-min p (obj-ref %vi-ed ed-dot)) (vi-max p (obj-ref %vi-ed ed-dot))))))
 
 ; the motion C run for the operator CMD from P, answering the range's type,
 ; -1 for none; the cursor is left at the range's other end
@@ -45,19 +45,19 @@
       ((%vi-one-of? c (list #\^ #\% #\$ #\0 #\b #\B #\e #\E #\f #\F #\t #\T #\h #\n #\N #\/ #\?
                             #\| #\{ #\} #\backspace #\delete))
         (do (%vi-do-cmd c)
-            (if (= p %vi-dot) -1 (if (%vi-one-of? c (list #\n #\N #\/ #\?)) 2 0))))
+            (if (= p (obj-ref %vi-ed ed-dot)) -1 (if (%vi-one-of? c (list #\n #\N #\/ #\?)) 2 0))))
       ((%vi-one-of? c (list #\w #\W)) (%vi-range-words cmd c p))
       ((%vi-one-of? c (list #\G #\H #\L #\+ #\- #\g #\j #\k #\' #\return #\newline))
-        (do (%vi-do-cmd c) (if %vi-cmd-error -1 1)))
+        (do (%vi-do-cmd c) (if (obj-ref %vi-ed ed-error) -1 1)))
       ((%vi-one-of? c (list #\space #\l)) (%vi-range-right c p))
       (#t -1))))
 
 ; dd cc yy << >>: whole lines, COUNT of them
 (def %vi-range-lines
   (fn (_)
-    (set! %vi-cmdcnt (vi- %vi-cmdcnt 1))
-    (if (vi< 0 %vi-cmdcnt)
-      (do (%vi-do-cmd 106) (if %vi-cmd-error -1 1))
+    (obj-set! %vi-ed ed-count (vi- (obj-ref %vi-ed ed-count) 1))
+    (if (vi< 0 (obj-ref %vi-ed ed-count))
+      (do (%vi-do-cmd 106) (if (obj-ref %vi-ed ed-error) -1 1))
       1)))
 
 ; w and W as a range: up to the next word, the blanks after the last word left
@@ -65,14 +65,14 @@
 (def %vi-range-words
   (fn (_ cmd c p)
     (%vi-do-cmd c)
-    (if (if (vi< p %vi-dot)
-          (if (%vi-at-eof? %vi-dot) (if (= c #\w) (%vi-punct? (%vi-byte %vi-dot)) #f) #t)
+    (if (if (vi< p (obj-ref %vi-ed ed-dot))
+          (if (%vi-at-eof? (obj-ref %vi-ed ed-dot)) (if (= c #\w) (%vi-punct? (%vi-byte (obj-ref %vi-ed ed-dot))) #f) #t)
           #f)
-      (set! %vi-dot (vi- %vi-dot 1))
+      (obj-set! %vi-ed ed-dot (vi- (obj-ref %vi-ed ed-dot) 1))
       ())
-    (def t (%vi-words-back p %vi-dot))
-    (if (match ((= cmd #\c) #f) ((= %vi-dot t) #f) (#t (if (= (%vi-byte %vi-dot) #\newline) #f #t)))
-      (set! %vi-dot t)
+    (def t (%vi-words-back p (obj-ref %vi-ed ed-dot)))
+    (if (match ((= cmd #\c) #f) ((= (obj-ref %vi-ed ed-dot) t) #f) (#t (if (= (%vi-byte (obj-ref %vi-ed ed-dot)) #\newline) #f #t)))
+      (obj-set! %vi-ed ed-dot t)
       ())
     2))
 
@@ -80,19 +80,19 @@
 ; last newline passed, or where it started
 (def %vi-words-back
   (fn (self p t)
-    (def c (%vi-byte %vi-dot))
-    (if (if (vi< p %vi-dot) (%vi-space? c) #f)
-      (do (set! %vi-dot (vi- %vi-dot 1))
-          (self p (if (= c #\newline) %vi-dot t)))
+    (def c (%vi-byte (obj-ref %vi-ed ed-dot)))
+    (if (if (vi< p (obj-ref %vi-ed ed-dot)) (%vi-space? c) #f)
+      (do (obj-set! %vi-ed ed-dot (vi- (obj-ref %vi-ed ed-dot) 1))
+          (self p (if (= c #\newline) (obj-ref %vi-ed ed-dot) t)))
       t)))
 
 ; l and space as a range: COUNT bytes, the last left out when the line ended
 ; first
 (def %vi-range-right
   (fn (_ c p)
-    (def n (if (= %vi-cmdcnt 0) 1 %vi-cmdcnt))
+    (def n (if (= (obj-ref %vi-ed ed-count) 0) 1 (obj-ref %vi-ed ed-count)))
     (%vi-do-cmd c)
-    (if (= n (vi- %vi-dot p)) (set! %vi-dot (vi- %vi-dot 1)) ())
+    (if (= n (vi- (obj-ref %vi-ed ed-dot) p)) (obj-set! %vi-ed ed-dot (vi- (obj-ref %vi-ed ed-dot) 1)) ())
     0))
 
 ; the ends of a range from P to Q: a motion that stops short of its target
@@ -139,7 +139,7 @@
     (if (if whole? (= c #\c) #f)
       (%vi-opts newindent! (%vi-get-column (vi+ from (%vi-indent-len from))))
       ())
-    (set! %vi-dot
+    (obj-set! %vi-ed ed-dot
       (%vi-yank-delete from to type (if (%vi-one-of? c (list #\y #\Y)) #f #t) %vi-allow-undo))
     (if whole? (%vi-cdy-whole c p) ())
     (match
@@ -153,11 +153,11 @@
   (fn (_ c save)
     (match
       ((= c #\c)
-        (do (set! %vi-cmd-mode 1)
-            (set! %vi-dot (%vi-char-insert %vi-dot 10 %vi-allow-undo-chain))
-            (if (if (= %vi-dot (vi- %vi-end 1)) #t (%vi-opt? %vi-ai)) () (%vi-dot-prev!))))
+        (do (obj-set! %vi-ed ed-mode 1)
+            (obj-set! %vi-ed ed-dot (%vi-char-insert (obj-ref %vi-ed ed-dot) 10 %vi-allow-undo-chain))
+            (if (if (= (obj-ref %vi-ed ed-dot) (vi- %vi-end 1)) #t (%vi-opt? %vi-ai)) () (%vi-dot-prev!))))
       ((= c #\d) (do (%vi-dot-begin!) (%vi-dot-skip-over-ws!)))
-      (#t (set! %vi-dot save)))))
+      (#t (obj-set! %vi-ed ed-dot save)))))
 
 ; --- < and > ----------------------------------------------------------------
 
@@ -165,13 +165,13 @@
 ; that has text, or a tab or up to a tab stop of spaces taken from the front
 (def %vi-cmd-shift
   (fn (_ c)
-    (def line (%vi-lines-before (vi+ (%vi-end-line %vi-dot) 1)))
+    (def line (%vi-lines-before (vi+ (%vi-end-line (obj-ref %vi-ed ed-dot)) 1)))
     (def range (%vi-find-range c))
     (if (null? range) ()
       (%vi-shift-lines c (%vi-begin-line (first (rest range)))
         (%vi-count-lines (first (rest range)) (rest (rest range))) (list %vi-allow-undo)))
     (if (null? range) ()
-      (do (set! %vi-dot (%vi-find-line line)) (%vi-dot-skip-over-ws!)))
+      (do (obj-set! %vi-ed ed-dot (%vi-find-line line)) (%vi-dot-skip-over-ws!)))
     (%vi-end-cmd-q!)))
 
 ; each line's change chained to the one before; UNDO is a cell, as busybox's
@@ -217,16 +217,16 @@
 
 (def %vi-put-reg
   (fn (_ c s type)
-    (def times (if (= %vi-cmdcnt 0) 1 %vi-cmdcnt))
+    (def times (if (= (obj-ref %vi-ed ed-count) 0) 1 (obj-ref %vi-ed ed-count)))
     (if (= type 1) (%vi-put-whole-at c) (if (= c #\p) (%vi-dot-right!) ()))
     (def cnt
       (if (if (= type 1) #t (%vi-has-newline? s)) 0 (vi- (%vi* times (byte-len s)) 1)))
     (def undo (list %vi-allow-undo))
     (%vi-repeat
       (fn (_)
-        (%vi-string-insert! %vi-dot s (first undo))
+        (%vi-string-insert! (obj-ref %vi-ed ed-dot) s (first undo))
         (set-first! undo %vi-allow-undo-chain)))
-    (set! %vi-dot (vi+ %vi-dot cnt))
+    (obj-set! %vi-ed ed-dot (vi+ (obj-ref %vi-ed ed-dot) cnt))
     (%vi-dot-skip-over-ws!)
     (%vi-yank-status! "Put" s times)
     (%vi-end-cmd-q!)))
@@ -235,7 +235,7 @@
   (fn (_ c)
     (match
       ((= c #\P) (%vi-dot-begin!))
-      ((= (%vi-end-line %vi-dot) (vi- %vi-end 1)) (set! %vi-dot %vi-end))
+      ((= (%vi-end-line (obj-ref %vi-ed ed-dot)) (vi- %vi-end 1)) (obj-set! %vi-ed ed-dot %vi-end))
       (#t (%vi-dot-next!)))))
 
 (def %vi-has-newline?
@@ -261,7 +261,7 @@
 (def %vi-cmd-mark
   (fn (_)
     (def c (vi- (%vi| (%vi-get-one-char) 32) #\a))
-    (if (if (vi< c 0) #f (vi< c 26)) (%vi-marks put! c %vi-dot) (%vi-indicate-error))))
+    (if (if (vi< c 0) #f (vi< c 26)) (%vi-marks put! c (obj-ref %vi-ed ed-dot)) (%vi-indicate-error))))
 
 ; ': to the line of a mark, or with '' back to where the last jump began
 (def %vi-cmd-goto-mark
@@ -270,16 +270,16 @@
     (match
       ((vi-in? c #\a #\z) (%vi-goto-mark (%vi-marks at (vi- c #\a))))
       ((= c #\')
-        (do (set! %vi-dot (%vi-swap-context %vi-dot))
+        (do (obj-set! %vi-ed ed-dot (%vi-swap-context (obj-ref %vi-ed ed-dot)))
             (%vi-dot-begin!)
             (%vi-dot-skip-over-ws!)
-            (set! %vi-orig-dot %vi-dot)))
+            (obj-set! %vi-ed ed-began (obj-ref %vi-ed ed-dot))))
       (#t (%vi-indicate-error)))))
 
 (def %vi-goto-mark
   (fn (_ q)
     (if (if (vi< q 0) #f (vi< q %vi-end))
-      (do (set! %vi-dot q) (%vi-dot-begin!) (%vi-dot-skip-over-ws!))
+      (do (obj-set! %vi-ed ed-dot q) (%vi-dot-begin!) (%vi-dot-skip-over-ws!))
       (%vi-indicate-error))))
 
 ; busybox's check_context: after a jump, the place it left becomes mark 26
@@ -287,7 +287,7 @@
 (def %vi-check-context
   (fn (_ c)
     (if (%vi-one-of? c (list #\: #\% #\{ #\} #\' #\G #\H #\L #\M #\z #\/ #\? #\N #\n))
-      (%vi-marks jumped! %vi-dot)
+      (%vi-marks jumped! (obj-ref %vi-ed ed-dot))
       ())))
 
 (def %vi-swap-context
@@ -304,7 +304,7 @@
   (fn (_)
     (def c (%vi-get-one-char))
     (if (= c #\escape) ()
-      (if (vi< (vi- (%vi-end-line %vi-dot) %vi-dot) (if (= %vi-cmdcnt 0) 1 %vi-cmdcnt))
+      (if (vi< (vi- (%vi-end-line (obj-ref %vi-ed ed-dot)) (obj-ref %vi-ed ed-dot)) (if (= (obj-ref %vi-ed ed-count) 0) 1 (obj-ref %vi-ed ed-count)))
         (%vi-indicate-error)
         (%vi-r-replace c)))
     (%vi-end-cmd-q!)))
@@ -315,9 +315,9 @@
     (def undo (list %vi-allow-undo))
     (%vi-repeat
       (fn (_)
-        (set! %vi-dot (%vi-hole-delete! %vi-dot %vi-dot (first undo)))
+        (obj-set! %vi-ed ed-dot (%vi-hole-delete! (obj-ref %vi-ed ed-dot) (obj-ref %vi-ed ed-dot) (first undo)))
         (set-first! undo %vi-allow-undo-chain)
-        (set! %vi-dot (%vi-char-insert %vi-dot c (first undo)))))
+        (obj-set! %vi-ed ed-dot (%vi-char-insert (obj-ref %vi-ed ed-dot) c (first undo)))))
     (%vi-dot-left!)))
 
 ; J: the next line joined on with a space, its leading blanks dropped; the
@@ -327,19 +327,19 @@
     (%vi-repeat
       (fn (_)
         (%vi-dot-end!)
-        (if (vi< %vi-dot (vi- %vi-end 1))
-          (do (%vi-undo-push! %vi-dot 1 %vi-u-del)
-              (%vi-byte-set! %vi-dot 32)
-              (set! %vi-dot (vi+ %vi-dot 1))
-              (%vi-undo-push! (vi- %vi-dot 1) 1 %vi-u-ins-chain)
+        (if (vi< (obj-ref %vi-ed ed-dot) (vi- %vi-end 1))
+          (do (%vi-undo-push! (obj-ref %vi-ed ed-dot) 1 %vi-u-del)
+              (%vi-byte-set! (obj-ref %vi-ed ed-dot) 32)
+              (obj-set! %vi-ed ed-dot (vi+ (obj-ref %vi-ed ed-dot) 1))
+              (%vi-undo-push! (vi- (obj-ref %vi-ed ed-dot) 1) 1 %vi-u-ins-chain)
               (%vi-drop-blanks))
           ())))
     (%vi-end-cmd-q!)))
 
 (def %vi-drop-blanks
   (fn (self)
-    (if (%vi-blank? (%vi-byte %vi-dot))
-      (do (%vi-hole-delete! %vi-dot %vi-dot %vi-allow-undo-chain) (self))
+    (if (%vi-blank? (%vi-byte (obj-ref %vi-ed ed-dot)))
+      (do (%vi-hole-delete! (obj-ref %vi-ed ed-dot) (obj-ref %vi-ed ed-dot) %vi-allow-undo-chain) (self))
       ())))
 
 ; ~: the case of the letter under the cursor flipped, COUNT times rightward;
@@ -349,7 +349,7 @@
     (def del (list %vi-u-del))
     (%vi-repeat
       (fn (_)
-        (def c (%vi-byte %vi-dot))
+        (def c (%vi-byte (obj-ref %vi-ed ed-dot)))
         (match
           ((vi-in? c #\a #\z) (%vi-flip-case (vi- c 32) del))
           ((vi-in? c #\A #\Z) (%vi-flip-case (vi+ c 32) del))
@@ -359,16 +359,16 @@
 
 (def %vi-flip-case
   (fn (_ c del)
-    (%vi-undo-push! %vi-dot 1 (first del))
-    (%vi-byte-set! %vi-dot c)
-    (%vi-undo-push! %vi-dot 1 %vi-u-ins-chain)
+    (%vi-undo-push! (obj-ref %vi-ed ed-dot) 1 (first del))
+    (%vi-byte-set! (obj-ref %vi-ed ed-dot) c)
+    (%vi-undo-push! (obj-ref %vi-ed ed-dot) 1 %vi-u-ins-chain)
     (set-first! del %vi-u-del-chain)))
 
 ; D and C: to the end of the line out; C goes on into insert mode
 (def %vi-cmd-DC
   (fn (_ c)
-    (def from %vi-dot)
-    (set! %vi-dot (%vi-yank-delete from (%vi-dollar-line %vi-dot) 0 #t %vi-allow-undo))
+    (def from (obj-ref %vi-ed ed-dot))
+    (obj-set! %vi-ed ed-dot (%vi-yank-delete from (%vi-dollar-line (obj-ref %vi-ed ed-dot)) 0 #t %vi-allow-undo))
     (if (= c #\C) (%vi-start-insert!) (%vi-end-cmd-q!))))
 
 ; the byte before a line's newline, or the newline of an empty line
@@ -388,21 +388,20 @@
 
 (def %vi-undo-line
   (fn (_ s)
-    (def p (%vi-hole-delete! (%vi-begin-line %vi-dot) (%vi-end-line %vi-dot) %vi-allow-undo))
+    (def p (%vi-hole-delete! (%vi-begin-line (obj-ref %vi-ed ed-dot)) (%vi-end-line (obj-ref %vi-ed ed-dot)) %vi-allow-undo))
     (%vi-string-insert! p s %vi-allow-undo-chain)
-    (set! %vi-dot p)
+    (obj-set! %vi-ed ed-dot p)
     (%vi-dot-skip-over-ws!)
     (%vi-yank-status! "Undo" s 1)))
 
 ; the line the cursor is on kept in register 27 whenever it moves to
 ; another, for U
-(def %vi-cur-line -1)
 (def %vi-line-kept!
   (fn (_)
-    (def b (%vi-begin-line %vi-dot))
-    (if (= b %vi-cur-line) ()
-      (do (set! %vi-cur-line b)
-          (%vi-text-yank! b (%vi-end-line %vi-dot) (Registers line) 0)))))
+    (def b (%vi-begin-line (obj-ref %vi-ed ed-dot)))
+    (if (= b (obj-ref %vi-ed ed-line)) ()
+      (do (obj-set! %vi-ed ed-line b)
+          (%vi-text-yank! b (%vi-end-line (obj-ref %vi-ed ed-dot)) (Registers line) 0)))))
 
 ; busybox's end_cmd_q: the register named for a command reverts to the
 ; default when the command is done

@@ -84,14 +84,14 @@
   (fn (_)
     (%vi-repeat
       (fn (_)
-        (def c (%vi-byte %vi-dot))
+        (def c (%vi-byte (obj-ref %vi-ed ed-dot)))
         (match
-          ((%vi-word? c) (set! %vi-dot (%vi-skip-thing %vi-dot 1 1 5)))
-          ((%vi-punct? c) (set! %vi-dot (%vi-skip-thing %vi-dot 1 1 4)))
+          ((%vi-word? c) (obj-set! %vi-ed ed-dot (%vi-skip-thing (obj-ref %vi-ed ed-dot) 1 1 5)))
+          ((%vi-punct? c) (obj-set! %vi-ed ed-dot (%vi-skip-thing (obj-ref %vi-ed ed-dot) 1 1 4)))
           (#t ()))
-        (if (vi< %vi-dot (vi- %vi-end 1)) (set! %vi-dot (vi+ %vi-dot 1)) ())
-        (if (%vi-space? (%vi-byte %vi-dot))
-          (set! %vi-dot (%vi-skip-thing %vi-dot 2 1 3))
+        (if (vi< (obj-ref %vi-ed ed-dot) (vi- %vi-end 1)) (obj-set! %vi-ed ed-dot (vi+ (obj-ref %vi-ed ed-dot) 1)) ())
+        (if (%vi-space? (%vi-byte (obj-ref %vi-ed ed-dot)))
+          (obj-set! %vi-ed ed-dot (%vi-skip-thing (obj-ref %vi-ed ed-dot) 2 1 3))
           ())))))
 
 ; b and e: a byte back or on, over spaces, then to the start or the end of the
@@ -101,20 +101,20 @@
     (def dir (if (= c #\b) -1 1))
     (%vi-repeat
       (fn (_)
-        (def to (vi+ %vi-dot dir))
-        (if (if (vi< to 0) #t (vi< (vi- %vi-end 1) to)) (set! %vi-cmdcnt 0)
+        (def to (vi+ (obj-ref %vi-ed ed-dot) dir))
+        (if (if (vi< to 0) #t (vi< (vi- %vi-end 1) to)) (obj-set! %vi-ed ed-count 0)
           (%vi-be-step to dir (if (= c #\e) 2 1)))))))
 
 (def %vi-be-step
   (fn (_ to dir lines)
-    (set! %vi-dot to)
-    (if (%vi-space? (%vi-byte %vi-dot))
-      (set! %vi-dot (%vi-skip-thing %vi-dot lines dir 3))
+    (obj-set! %vi-ed ed-dot to)
+    (if (%vi-space? (%vi-byte (obj-ref %vi-ed ed-dot)))
+      (obj-set! %vi-ed ed-dot (%vi-skip-thing (obj-ref %vi-ed ed-dot) lines dir 3))
       ())
-    (def c (%vi-byte %vi-dot))
+    (def c (%vi-byte (obj-ref %vi-ed ed-dot)))
     (match
-      ((%vi-word? c) (set! %vi-dot (%vi-skip-thing %vi-dot 1 dir 5)))
-      ((%vi-punct? c) (set! %vi-dot (%vi-skip-thing %vi-dot 1 dir 4)))
+      ((%vi-word? c) (obj-set! %vi-ed ed-dot (%vi-skip-thing (obj-ref %vi-ed ed-dot) 1 dir 5)))
+      ((%vi-punct? c) (obj-set! %vi-ed ed-dot (%vi-skip-thing (obj-ref %vi-ed ed-dot) 1 dir 4)))
       (#t ()))))
 
 ; W, B and E: the same by blank-delimited words
@@ -123,11 +123,11 @@
     (def dir (if (= c #\B) -1 1))
     (%vi-repeat
       (fn (_)
-        (if (if (= c #\W) #t (%vi-space? (%vi-byte (vi+ %vi-dot dir))))
-          (do (set! %vi-dot (%vi-skip-thing %vi-dot 1 dir 2))
-              (set! %vi-dot (%vi-skip-thing %vi-dot 2 dir 3)))
+        (if (if (= c #\W) #t (%vi-space? (%vi-byte (vi+ (obj-ref %vi-ed ed-dot) dir))))
+          (do (obj-set! %vi-ed ed-dot (%vi-skip-thing (obj-ref %vi-ed ed-dot) 1 dir 2))
+              (obj-set! %vi-ed ed-dot (%vi-skip-thing (obj-ref %vi-ed ed-dot) 2 dir 3)))
           ())
-        (if (= c #\W) () (set! %vi-dot (%vi-skip-thing %vi-dot 1 dir 1)))))))
+        (if (= c #\W) () (obj-set! %vi-ed ed-dot (%vi-skip-thing (obj-ref %vi-ed ed-dot) 1 dir 1)))))))
 
 ; --- characters on the line -------------------------------------------------
 
@@ -150,16 +150,16 @@
   (fn (_ cmd)
     (def c (%vi-search char))
     (if (= c 0) ()
-      (%vi-to-char-from %vi-dot (if (vi< cmd #\a) -1 1) cmd (vi& c 255)))))
+      (%vi-to-char-from (obj-ref %vi-ed ed-dot) (if (vi< cmd #\a) -1 1) cmd (vi& c 255)))))
 
 (def %vi-to-char-from
   (fn (_ q dir cmd b)
     (def found (%vi-char-scan (vi+ q dir) dir b))
     (match
-      ((null? found) (do (set! %vi-cmdcnt 0) (%vi-indicate-error)))
-      ((vi< 1 %vi-cmdcnt)
-        (do (set! %vi-cmdcnt (vi- %vi-cmdcnt 1)) (%vi-to-char-from found dir cmd b)))
-      (#t (do (set! %vi-cmdcnt 0) (set! %vi-dot found) (%vi-to-char-land cmd))))))
+      ((null? found) (do (obj-set! %vi-ed ed-count 0) (%vi-indicate-error)))
+      ((vi< 1 (obj-ref %vi-ed ed-count))
+        (do (obj-set! %vi-ed ed-count (vi- (obj-ref %vi-ed ed-count) 1)) (%vi-to-char-from found dir cmd b)))
+      (#t (do (obj-set! %vi-ed ed-count 0) (obj-set! %vi-ed ed-dot found) (%vi-to-char-land cmd))))))
 
 (def %vi-to-char-land
   (fn (_ cmd)
@@ -183,7 +183,7 @@
 ; G: line COUNT, or the last; gg: line COUNT, or the first
 (def %vi-cmd-G
   (fn (_)
-    (set! %vi-dot (if (vi< 0 %vi-cmdcnt) (%vi-find-line %vi-cmdcnt) (vi- %vi-end 1)))
+    (obj-set! %vi-ed ed-dot (if (vi< 0 (obj-ref %vi-ed ed-count)) (%vi-find-line (obj-ref %vi-ed ed-count)) (vi- %vi-end 1)))
     (%vi-dot-begin!)
     (%vi-dot-skip-over-ws!)))
 
@@ -191,28 +191,28 @@
   (fn (_)
     (def c (%vi-get-one-char))
     (if (= c #\g)
-      (do (if (= %vi-cmdcnt 0) (set! %vi-cmdcnt 1) ()) (%vi-cmd-G))
+      (do (if (= (obj-ref %vi-ed ed-count) 0) (obj-set! %vi-ed ed-count 1) ()) (%vi-cmd-G))
       (do (%vi-not-implemented (bytes->str (list 103 (if (vi< c 0) 42 (vi& c 255)))))
-          (set! %vi-cmd-error #t)))))
+          (obj-set! %vi-ed ed-error #t)))))
 
 ; H and L: COUNT lines from the top or the bottom of the screen
 (def %vi-cmd-HL
   (fn (_ c)
-    (set! %vi-dot (if (= c #\H) (obj-ref %vi-vw view-top) (%vi-end-screen)))
-    (if (vi< (vi- (obj-ref %vi-vw view-rows) 1) %vi-cmdcnt) (set! %vi-cmdcnt (vi- (obj-ref %vi-vw view-rows) 1)) ())
+    (obj-set! %vi-ed ed-dot (if (= c #\H) (obj-ref %vi-vw view-top) (%vi-end-screen)))
+    (if (vi< (vi- (obj-ref %vi-vw view-rows) 1) (obj-ref %vi-ed ed-count)) (obj-set! %vi-ed ed-count (vi- (obj-ref %vi-vw view-rows) 1)) ())
     (%vi-HL-steps (if (= c #\H) %vi-dot-next! %vi-dot-prev!))
     (%vi-dot-begin!)
     (%vi-dot-skip-over-ws!)))
 
 (def %vi-HL-steps
   (fn (self step)
-    (set! %vi-cmdcnt (vi- %vi-cmdcnt 1))
-    (if (vi< 0 %vi-cmdcnt) (do (step) (self step)) ())))
+    (obj-set! %vi-ed ed-count (vi- (obj-ref %vi-ed ed-count) 1))
+    (if (vi< 0 (obj-ref %vi-ed ed-count)) (do (step) (self step)) ())))
 
 ; M: the middle line of the screen
 (def %vi-cmd-M
   (fn (_)
-    (set! %vi-dot (%vi-next-lines (obj-ref %vi-vw view-top) (vi/ (vi- (obj-ref %vi-vw view-rows) 1) 2)))
+    (obj-set! %vi-ed ed-dot (%vi-next-lines (obj-ref %vi-vw view-top) (vi/ (vi- (obj-ref %vi-vw view-rows) 1) 2)))
     (%vi-dot-skip-over-ws!)))
 
 (def %vi-cmd-caret
@@ -220,14 +220,14 @@
 
 ; |: column COUNT
 (def %vi-cmd-bar
-  (fn (_) (set! %vi-dot (%vi-move-to-col %vi-dot (vi- %vi-cmdcnt 1)))))
+  (fn (_) (obj-set! %vi-ed ed-dot (%vi-move-to-col (obj-ref %vi-ed ed-dot) (vi- (obj-ref %vi-ed ed-count) 1)))))
 
 ; --- the matching bracket ---------------------------------------------------
 
 ; %: the first bracket from the cursor to the end of the line, and its match
 (def %vi-cmd-percent
   (fn (_)
-    (%vi-percent-from %vi-dot)))
+    (%vi-percent-from (obj-ref %vi-ed ed-dot))))
 
 (def %vi-percent-from
   (fn (self q)
@@ -240,7 +240,7 @@
 (def %vi-percent-at
   (fn (_ q c)
     (def p (%vi-find-pair q c))
-    (if (null? p) (%vi-indicate-error) (set! %vi-dot p))))
+    (if (null? p) (%vi-indicate-error) (obj-set! %vi-ed ed-dot p))))
 
 (def %vi-bracket? (fn (_ c) (%vi-one-of? c (list #\( #\) #\[ #\] #\{ #\}))))
 
@@ -280,24 +280,24 @@
 (def %vi-paragraph-count
   (fn (self dir)
     (if (%vi-paragraph-step dir #t)
-      (do (set! %vi-cmdcnt (vi- %vi-cmdcnt 1))
-          (if (vi< 0 %vi-cmdcnt) (self dir) ()))
-      (set! %vi-cmdcnt 0))))
+      (do (obj-set! %vi-ed ed-count (vi- (obj-ref %vi-ed ed-count) 1))
+          (if (vi< 0 (obj-ref %vi-ed ed-count)) (self dir) ()))
+      (obj-set! %vi-ed ed-count 0))))
 
 ; one paragraph: answers whether one was found
 (def %vi-paragraph-step
   (fn (self dir skip)
     (match
-      ((if (vi< 0 dir) (vi< %vi-dot (vi- %vi-end 1)) (vi< 0 %vi-dot)) (%vi-paragraph-at self dir skip))
+      ((if (vi< 0 dir) (vi< (obj-ref %vi-ed ed-dot) (vi- %vi-end 1)) (vi< 0 (obj-ref %vi-ed ed-dot))) (%vi-paragraph-at self dir skip))
       (#t #f))))
 
 (def %vi-paragraph-at
   (fn (_ step dir skip)
-    (def blank? (if (= (%vi-byte %vi-dot) #\newline) (= (%vi-byte (vi+ %vi-dot dir)) #\newline) #f))
+    (def blank? (if (= (%vi-byte (obj-ref %vi-ed ed-dot)) #\newline) (= (%vi-byte (vi+ (obj-ref %vi-ed ed-dot) dir)) #\newline) #f))
     (match
       ((if blank? (if skip #f #t) #f)
-        (do (if (vi< 0 dir) (set! %vi-dot (vi+ %vi-dot 1)) ()) #t))
-      (#t (do (set! %vi-dot (vi+ %vi-dot dir)) (step dir (if blank? skip #f)))))))
+        (do (if (vi< 0 dir) (obj-set! %vi-ed ed-dot (vi+ (obj-ref %vi-ed ed-dot) 1)) ()) #t))
+      (#t (do (obj-set! %vi-ed ed-dot (vi+ (obj-ref %vi-ed ed-dot) dir)) (step dir (if blank? skip #f)))))))
 
 ; --- scrolling --------------------------------------------------------------
 
@@ -307,9 +307,9 @@
     (%vi-undo-queue-commit!)
     (obj-set! %vi-vw view-top
       (if (vi< dir 0) (%vi-prev-lines (obj-ref %vi-vw view-top) cnt) (%vi-next-lines (obj-ref %vi-vw view-top) cnt)))
-    (if (vi< %vi-dot (obj-ref %vi-vw view-top)) (set! %vi-dot (obj-ref %vi-vw view-top)) ())
+    (if (vi< (obj-ref %vi-ed ed-dot) (obj-ref %vi-vw view-top)) (obj-set! %vi-ed ed-dot (obj-ref %vi-vw view-top)) ())
     (def q (%vi-end-screen))
-    (if (vi< q %vi-dot) (set! %vi-dot (%vi-begin-line q)) ())
+    (if (vi< q (obj-ref %vi-ed ed-dot)) (obj-set! %vi-ed ed-dot (%vi-begin-line q)) ())
     (%vi-dot-skip-over-ws!)))
 
 ; ^B ^F and the page keys by a screen, ^U ^D by half, ^Y ^E by a line
@@ -328,7 +328,7 @@
 (def %vi-cmd-z-scroll
   (fn (_)
     (def c (%vi-get-one-char))
-    (obj-set! %vi-vw view-top (%vi-begin-line %vi-dot))
+    (obj-set! %vi-vw view-top (%vi-begin-line (obj-ref %vi-ed ed-dot)))
     (%vi-dot-scroll
       (match ((= c #\.) (vi/ (vi- (obj-ref %vi-vw view-rows) 2) 2)) ((= c #\-) (vi- (obj-ref %vi-vw view-rows) 2)) (#t 0))
       -1)))

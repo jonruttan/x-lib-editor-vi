@@ -191,12 +191,12 @@
 (def %vi-showmatching
   (fn (_ p)
     (def q (%vi-find-pair p (%vi-byte p)))
-    (def save %vi-dot)
+    (def save (obj-ref %vi-ed ed-dot))
     (if (null? q) (%vi-indicate-error)
-      (do (set! %vi-dot q)
+      (do (obj-set! %vi-ed ed-dot q)
           (%vi-refresh! #f)
           (%vi-in within? 400)
-          (set! %vi-dot save)
+          (obj-set! %vi-ed ed-dot save)
           (%vi-refresh! #f)))))
 
 ; --- autoindent and expandtab -----------------------------------------------
@@ -244,7 +244,7 @@
     (def ntab (if (%vi-opt? %vi-et) 0 (vi/ col ts)))
     (def nspc (if (%vi-opt? %vi-et) col (vi% col ts)))
     (if (= col 0) (%vi-indent-reset p)
-      (do (%vi-opts indentcol! (if (= %vi-cmd-mode 0) 0 col))
+      (do (%vi-opts indentcol! (if (= (obj-ref %vi-ed ed-mode) 0) 0 col))
           (%vi-string-insert! p (string-append (%vi-run #\tab ntab) (%vi-run #\space nspc))
             undo)
           (vi+ p (vi+ ntab nspc))))))
