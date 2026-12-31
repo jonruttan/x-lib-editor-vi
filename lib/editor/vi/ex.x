@@ -391,7 +391,7 @@
     (def c (%vi-byte-of cmd 0))
     (def more (%vi-files left))
     (match
-      (force? (do (if (= c #\q) (%vi-files last!) ()) (obj-set! %vi-ed ed-open 0)))
+      (force? (do (if (= c #\q) (%vi-files last!) ()) (%vi-abandon!)))
       ((vi< 0 (%vi-modified))
         (%vi-status-line-bold! (string-append "No write since last change (:" cmd "! overrides)")))
       ((if (= c #\q) (vi< 0 more) #f)
@@ -405,7 +405,7 @@
   (fn (_ cmd force?)
     (if (if (vi< 0 (%vi-modified)) (if force? #f #t) #f)
       (%vi-status-line-bold! (string-append "No write since last change (:" cmd "! overrides)"))
-      (do (%vi-files rewind!) (obj-set! %vi-ed ed-open 0)))))
+      (do (%vi-files rewind!) (if force? (%vi-abandon!) (obj-set! %vi-ed ed-open 0))))))
 
 ; :f -- the file's status again, or a new name for it
 (def %vi-colon-file
@@ -439,20 +439,38 @@
   (fn (_ walk s i acc name)
     (if (null? name) () (walk s (vi+ i 1) (pair name acc)))))
 
-
-; :e -- another file, or this one read again
+; :e -- another file, or this one read again.  A field takes the file's text and
+; stays the field, changed; with no name it is as it was kept last.
 (def %vi-colon-edit
   (fn (_ cmd args force?)
     (match
       ((if (vi< 0 (%vi-modified)) (if force? #f #t) #f)
         (%vi-status-line-bold! (string-append "No write since last change (:" cmd "! overrides)")))
-      ((vi< 0 (byte-len args)) (%vi-expanded args %vi-edit-name))
+      ((vi< 0 (byte-len args))
+        (%vi-expanded args (if (not (%vi-field?)) %vi-edit-name %vi-field-take!)))
+      ((%vi-field?) (%vi-edited (%vi-files name) (%vi-text-load! (%vi-field current))))
       ((null? (%vi-files name)) (%vi-status-line-bold! "No current filename"))
       (#t (%vi-edit-name (%vi-files name))))))
 
-(def %vi-edit-name
+(def %vi-edit-name (fn (_ name) (%vi-edited name (vi-init-text-buffer! name))))
+
+; the field's text made the file NAME's; one that cannot be read leaves it
+(def %vi-field-take!
   (fn (_ name)
-    (def size (vi-init-text-buffer! name))
+    (def st (file-stat-full name))
+    (def s
+      (if (if (null? st) #t (eq? (Assoc get (lit file-type) st) (lit file)))
+        (guard (e e) (file-read-all name))
+        ()))
+    (match
+      ((null? s) (%vi-status-line-bold! (string-append "'" name "' is not a regular file")))
+      ((Err err? s) (%vi-status-line-bold! (string-append "'" name "' " (file-err-text s))))
+      (#t (do (%vi-edited name (%vi-text-load! s)) (%vi-modified! 1))))))
+
+; a new text is in, SIZE bytes read from NAME, or -1: the status, and nothing
+; left of the text before it for U and the registers
+(def %vi-edited
+  (fn (_ name size)
     (%vi-regs clear! (Registers line))
     (%vi-regs clear! (%vi-regs current))
     (obj-set! %vi-ed ed-line -1)
@@ -469,7 +487,7 @@
     (match
       ((vi< 0 (byte-len args))
         (%vi-expanded args (fn (_ name) (%vi-files name! name) (%vi-read-name name e got?))))
-      ((null? (%vi-files name)) (%vi-status-line-bold! "No current filename"))
+      ((if (not (%vi-field?)) (null? (%vi-files name)) #t) (%vi-status-line-bold! "No current filename"))
       (#t (%vi-read-name (%vi-files name) e got?)))))
 
 (def %vi-read-name
@@ -488,7 +506,8 @@
 
 ; :w :wq :wn :x -- the range into a file.  A name given must not be another
 ; file already there unless forced; a read-only file is written only when
-; forced; :x writes only a changed text.
+; forced; :x writes only a changed text.  In a field, no name keeps the text in
+; the field, and a name given writes a copy.
 (def %vi-colon-write
   (fn (_ cmd args force? q r)
     (match
@@ -496,41 +515,50 @@
         (%vi-expanded args (fn (_ name) (%vi-write-named cmd name force? q r))))
       ((match ((not (%vi-files read-only?)) #f) (force? #f) (#t (if (null? (%vi-files name)) #f #t)))
         (%vi-status-line-bold! (string-append "'" (%vi-files name) "' is read only")))
-      (#t (%vi-write-to cmd (%vi-files name) force? q r)))))
+      (#t (%vi-write-to cmd (%vi-files name) #f force? q r)))))
 
 (def %vi-write-named
   (fn (_ cmd name force? q r)
     (if (if force? #f (%vi-other-file? name))
       (%vi-status-line-bold! "File exists (:w! overrides)")
-      (do (%vi-files name! name) (%vi-write-to cmd name force? q r)))))
+      (do (%vi-files name! name) (%vi-write-to cmd name (%vi-field?) force? q r)))))
 
+; a field's name is no file's, so any file there is another
 (def %vi-other-file?
   (fn (_ name)
-    (def n (%vi-files name))
+    (def n (if (not (%vi-field?)) (%vi-files name) ()))
     (if (if (null? n) #f (string=? n name)) #f
       (file-exists? name))))
 
+; COPY? is whether the file is a copy of a field, which stays changed
 (def %vi-write-to
-  (fn (_ cmd name force? q r)
+  (fn (_ cmd name copy? force? q r)
     (def write? (if (= (%vi-modified) 0) (if (= (%vi-byte-of cmd 0) #\x) #f #t) #t))
     (def size (if write? (vi+ (vi- r q) 1) 0))
-    (def l (if write? (if (null? name) -2 (%vi-file-write name q (vi+ r 1))) 0))
+    (def l (if write? ((if copy? %vi-file-write %vi-save) name q (vi+ r 1)) 0))
     (match
       ((Err err? l) (%vi-status-line-bold! (string-append "'" name "' " (file-err-text l))))
       ((= l -2) (%vi-status-line-bold! "No current filename"))
-      (#t (%vi-written cmd name force? q l size)))))
+      (#t (%vi-written cmd name copy? force? q l size)))))
 
 (def %vi-written
-  (fn (_ cmd name force? q l size)
+  (fn (_ cmd name copy? force? q l size)
     (%vi-status-line!
       (%str-concat
         (list "'" name "' "
               (%vi-num->str (%vi-count-lines q (vi-max q (vi- (vi+ q l) 1)))) "L, "
               (%vi-num->str l) "C")))
     (if (= l size)
-      (do (if (if (= q 0) (= (vi+ q l) %vi-end) #f) (%vi-modified! 0) ())
-          (%vi-written-ends cmd force?))
+      (do (if (match (copy? #f) ((= q 0) (= (vi+ q l) %vi-end)) (#t #f)) (%vi-modified! 0) ())
+          (if (if copy? (if (vi< 0 (%vi-modified)) (%vi-ends? cmd) #f) #f)
+            (%vi-status-line-bold! "No write since last change (:q! overrides)")
+            (%vi-written-ends cmd force?)))
       ())))
+
+(def %vi-ends?
+  (fn (_ cmd)
+    (def c1 (%vi-byte-of cmd 1))
+    (match ((= (%vi-byte-of cmd 0) #\x) #t) ((= c1 #\q) #t) (#t (= c1 #\n)))))
 
 ; :wn goes on to the next file; :wq and :x end, unless files are left to edit
 (def %vi-written-ends
@@ -616,8 +644,15 @@
       (walk (%vi-next-line ls) (vi+ i 1) e find repl g? (vi+ subs 1) lines2 i))))
 
 ; :features -- the list -H gives, with the terminal cooked, and a Return
-; waited for after
+; waited for after; not in a field, whose screen is another program's
 (def %vi-colon-features
+  (fn (_)
+    (if (not (%vi-field?)) (%vi-features-shown) (%vi-refused ":features"))))
+
+(def %vi-refused
+  (fn (_ what) (%vi-status-line-bold! (string-append what " is not available here"))))
+
+(def %vi-features-shown
   (fn (_)
     (%vi-bottom-clear)
     (%vi-flush!)
@@ -712,11 +747,14 @@
 ; :!CMD -- the rest of the line after the ! run by the shell, % and # in it
 ; named and its backslashes taken off, as busybox's expand_args does; the
 ; terminal cooked while it runs, a status other than 0 told, and a Return
-; waited for after
+; waited for after; not in a field, whose screen is another program's
 (def %vi-colon-shell
   (fn (_ buf i got?)
-    (if got? (%vi-status-line-bold! "Range not allowed")
-      (%vi-expanded (vi-bsub buf (vi+ i 1) (vi- (byte-len buf) (vi+ i 1))) %vi-shell-run))))
+    (match
+      ((%vi-field?) (%vi-refused ":!"))
+      (got? (%vi-status-line-bold! "Range not allowed"))
+      (#t (%vi-expanded (vi-bsub buf (vi+ i 1) (vi- (byte-len buf) (vi+ i 1)))
+            %vi-shell-run)))))
 
 (def %vi-shell-run
   (fn (_ cmd)
