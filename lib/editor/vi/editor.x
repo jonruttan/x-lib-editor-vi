@@ -46,6 +46,7 @@
 (import editor/vi/marks Marks)
 (import editor/vi/search Search)
 (import editor/vi/files Files)
+(import editor/vi/field Field)
 (import editor/vi/text Text)
 (import editor/vi/status Status status-due)
 (import editor/vi/repeat Repeat repeat-next repeat-keep repeat-quiet?)
@@ -712,13 +713,25 @@
 ; D is what Status due answered: the text to draw, or a list of it when it is
 ; a message wider than the screen, which waits for a Return.  It is shown
 ; once: busybox's redraw shows it again and waits again, for every Return, so
-; its vi never gets back to taking commands.
+; its vi never gets back to taking commands.  In a field it is cut to the
+; rectangle instead, and nothing is waited for.
 (def %vi-status-drawn!
   (fn (_ d)
+    (def waits? (if (pair? d) (not (%vi-field?)) #f))
     (%vi-bottom-clear)
-    (%vi-put (if (pair? d) (first d) d))
-    (if (pair? d) (%vi-hit-return (%vi-stat bottom)) ())
+    (%vi-put
+      (match
+        ((not (pair? d)) d)
+        (waits? (first d))
+        (#t (%vi-status-cut (first d) (%vi-stat bottom)))))
+    (if waits? (%vi-hit-return (%vi-stat bottom)) ())
     (%vi-place-cursor (obj-ref %vi-vw view-row) (obj-ref %vi-vw view-column))))
+
+; the message S, drawn as OUT, as much of it as the bottom line holds
+(def %vi-status-cut
+  (fn (_ out s)
+    (def cut (vi-bsub s 0 (vi-min (byte-len s) (obj-ref %vi-vw view-columns))))
+    (if (= (byte-len out) (byte-len s)) cut (Pane reverse cut))))
 
 (def %vi-hit-return
   (fn (_ s)
@@ -765,12 +778,19 @@
   (fn (_ read ready?)
     (set! %vi-in (Input make (fn (_) (%vi-flush!) (read)) ready?))))
 
-; the screen, made at the start of each run: the Pane's colours are this run's
+; the Field while Vi edit runs, when the text is a program's and not a file's;
+; else the class
+(def %vi-field Field)
+(def %vi-field? (fn (_) (not (eq? %vi-field Field))))
+
+; the screen, made at the start of each run: the Pane's colours are this run's,
+; and its rectangle the field's, or the whole terminal
 (def %vi-pane-make!
   (fn (_)
-    (set! %vi-pane ((Pane make ()) colour! %vi-cell-sgr))
-    (set! %vi-p-top 0)
-    (set! %vi-p-left 0)))
+    (def rect (if (not (%vi-field?)) () (%vi-field rect)))
+    (set! %vi-pane ((Pane make rect) colour! %vi-cell-sgr))
+    (set! %vi-p-top (if (null? rect) 0 (first rect)))
+    (set! %vi-p-left (if (null? rect) 0 (first (rest rect))))))
 
 ; busybox's key codes
 (def vi-key-up (Keys up))
@@ -863,14 +883,31 @@
       ((if (= c #\newline) #t (if (= c #\return) #t (= c #\escape))) (%vi-list->str (reverse acc)))
       ((if (= c #\backspace) #t (= c #\delete)) (%vi-input-back self (rest acc)))
       ((if (vi< 0 c) (vi< c 256) #f)
-        (do (%vi-put (bytes->str (list c))) (self (pair c acc))))
+        (do (%vi-input-put! c (pair c acc)) (self (pair c acc))))
       (#t (self acc)))))
+
+; C typed at the end of the line, ACC with it
+(def %vi-input-put!
+  (fn (_ c acc)
+    (if (not (%vi-field?)) (%vi-put (bytes->str (list c)))
+      (if (vi< (List length acc) (obj-ref %vi-vw view-columns)) (%vi-put (bytes->str (list c)))
+        (do (%vi-bottom-clear) (%vi-put (%vi-input-tail acc)))))))
+
+; the line as the bottom row shows it: all of it, or in a field the end of one
+; too wide for the rectangle
+(def %vi-input-tail
+  (fn (_ acc)
+    (def s (bytes->str (reverse acc)))
+    (def over
+      (if (not (%vi-field?)) 0
+        (vi-max 0 (vi+ (vi- (byte-len s) (obj-ref %vi-vw view-columns)) 1))))
+    (vi-bsub s over (vi- (byte-len s) over))))
 
 (def %vi-input-back
   (fn (_ again acc)
     (%vi-bottom-clear)
     (if (null? acc) ""
-      (do (%vi-put (bytes->str (reverse acc))) (again acc)))))
+      (do (%vi-put (%vi-input-tail acc)) (again acc)))))
 
 ; --- editing ----------------------------------------------------------------
 
@@ -1278,12 +1315,12 @@
   (fn (_)
     (def c (%vi-get-one-char))
     (match
-      ((= c #\Q) (do (obj-set! %vi-ed ed-open 0) (%vi-files last!)))
+      ((= c #\Q) (do (%vi-abandon!) (%vi-files last!)))
       ((if (= c #\Z) #f #t) (%vi-indicate-error))
       ((= (%vi-modified) 0) (%vi-zz-ends))
       ((if (%vi-files read-only?) (if (null? (%vi-files name)) #f #t) #f)
         (%vi-status-line-bold! (string-append "'" (%vi-files name) "' is read only")))
-      (#t (%vi-zz-written (%vi-file-write (%vi-files name) 0 %vi-end))))))
+      (#t (%vi-zz-written (%vi-save (%vi-files name) 0 %vi-end))))))
 
 (def %vi-zz-written
   (fn (_ cnt)
@@ -1310,6 +1347,20 @@
     (if (null? name) -2
       (%vi-write-fd (file-open-or-err (fn (_ p) (File open p (list (lit wronly) (lit creat)) 438)) name)
         from to))))
+
+; the text [FROM, TO) written with no name given: into the file edited, NAME,
+; or kept in the field, once it is in; answers as %vi-file-write does
+(def %vi-save
+  (fn (_ name from to)
+    (if (if (not (%vi-field?)) #t (null? name)) (%vi-file-write name from to)
+      (do (%vi-field keep! (vi-bsub %vi-text from (vi- to from)))
+          (vi- to from)))))
+
+; the editing ended whatever was changed, by :q! or ZQ
+(def %vi-abandon!
+  (fn (_)
+    (if (not (%vi-field?)) () (%vi-field drop!))
+    (obj-set! %vi-ed ed-open 0)))
 
 (def %vi-write-fd
   (fn (_ fd from to)
@@ -1364,9 +1415,15 @@
 ; busybox's init_text_buffer: the text is NAME's, or one empty line
 (def vi-init-text-buffer!
   (fn (_ name)
-    (%vi-text-init!)
     (%vi-files rename! name)
-    (def rc (if (null? name) -1 (%vi-file-insert name 0 #t)))
+    (%vi-text-fill! (fn (_) (if (null? name) -1 (%vi-file-insert name 0 #t))))))
+
+; the text made what (PUT) puts at its start, ended by a newline, with nothing
+; to undo and nothing changed; answers PUT's count of bytes
+(def %vi-text-fill!
+  (fn (_ put)
+    (%vi-text-init!)
+    (def rc (put))
     (if (if (vi< rc 1) #t (if (= (byte-at %vi-text (vi- %vi-end 1)) #\newline) #f #t))
       (%vi-char-insert %vi-end 10 %vi-no-undo)
       ())
@@ -1375,11 +1432,20 @@
     (set! %vi-marks (Marks make))
     rc))
 
+; the text made S
+(def %vi-text-load!
+  (fn (_ s)
+    (%vi-text-fill!
+      (fn (_)
+        (if (= (byte-len s) 0) () (%vi-take! (%vi-txt insert! 0 s)))
+        (byte-len s)))))
+
 ; --- the session ------------------------------------------------------------
 
-; busybox's edit_file: NAME read, then keys until a command ends the editing
+; busybox's edit_file: the text read by (LOAD), then keys until a command ends
+; the editing
 (def %vi-edit-file
-  (fn (_ name)
+  (fn (_ load)
     (obj-set! %vi-ed ed-open 1)
     (%vi-term raw!)
     (obj-set! %vi-vw view-rows 24)
@@ -1387,7 +1453,7 @@
     (set! %vi-rowcol-error (%vi-query-dims!))
     (if %vi-rowcol-error (%vi-ask-terminal!) ())
     (%vi-new-screen!)
-    (vi-init-text-buffer! name)
+    (load)
     (%vi-marks put! (Marks jump) 0)
     (%vi-marks put! (Marks before) 0)
     (obj-set! %vi-vw view-row 0)
@@ -1533,7 +1599,7 @@
 
 (def %vi-each-file
   (fn (self)
-    (def ended (%vi-edit-file (%vi-files current)))
+    (def ended (%vi-edit-file (fn (_) (vi-init-text-buffer! (%vi-files current)))))
     (%vi-files next!)
     (match
       ((not (null? ended)) (%vi-input-ended))
@@ -1544,6 +1610,72 @@
   (fn (_)
     (file-write 2 "vi: can't read user input\n")
     1))
+
+; --- a field ----------------------------------------------------------------
+
+; TEXT edited in a rectangle of another program's screen, by what OPTS gives;
+; answers as Field answer does.  The end of the input raises, with the text as
+; it was then in its data, so the host can keep it.
+(def %vi-field-run
+  (fn (_ text opts)
+    (if (not (%vi-field?)) ()
+      (Err raise (lit state) "vi: a text is being edited already" ()))
+    (def given (fn (_ key) (Assoc get key opts)))
+    (List for-each
+      (fn (_ key)
+        (if (null? (given key)) (Err raise (lit value) (Str8 str "vi: edit needs " key) ()) ()))
+      (list (lit rect) (lit read) (lit ready?) (lit write)))
+    (def f (Field make text (given (lit rect))))
+    (%vi-resolve!)
+    (set! %vi-field f)
+    (def ended
+      (guard (e (do (set! %vi-field Field) (error e)))
+        (%vi-field-edit f given)))
+    (set! %vi-field Field)
+    (if (null? ended) (f answer)
+      (Err raise (lit io) "vi: the input ended"
+        (list (pair (lit text) (vi-bsub %vi-text 0 %vi-end)))))))
+
+(def %vi-field-edit
+  (fn (_ f given)
+    (def ready? (given (lit ready?)))
+    (def env (if (null? (given (lit getenv))) sys-getenv (given (lit getenv))))
+    (%vi-input! (%vi-field-reader (given (lit read))) (fn (_ ms) (%vi-flush!) (ready? ms)))
+    (set! %vi-term
+      (Terminal make
+        (list 'write (given (lit write))
+              'shell (fn (_ . cmd) 0)
+              'getenv (fn (_ n) (if (if (string=? n "LINES") #t (string=? n "COLUMNS")) () (env n)))
+              'measure (fn (_) (let ((r (f rect))) (pair (List ref 3 r) (List ref 2 r))))
+              'raw (fn (_) ())
+              'cooked (fn (_) ())
+              'stop (fn (_) ()))))
+    (set! %vi-kt (%vi-busybox-keys cells))
+    (vi-init-g!)
+    (set! %vi-initial-cmds ())
+    (%vi-startup-cmds!)
+    (%vi-files rename! (if (null? (given (lit name))) "text" (given (lit name))))
+    (f begin!)
+    (%vi-edit-file (fn (_) (%vi-text-load! (f current))))))
+
+; the host's READ as vi reads it: 'resize is answered here, and ^C, which a
+; terminal in raw mode sends as a byte, is the interrupt it is to vi
+(def %vi-field-reader
+  (fn (_ read)
+    (fn (self)
+      (def b (read))
+      (match
+        ((null? b) ())
+        ((eq? b (lit resize)) (do (%vi-field-moved!) (self)))
+        ((= b 3) (error "STOP"))
+        (#t b)))))
+
+; the rectangle asked for again, and all of the screen drawn in it
+(def %vi-field-moved!
+  (fn (_)
+    (%vi-field moved!)
+    (%vi-pane-make!)
+    (%vi-winched!)))
 
 ; the applet: keys from the terminal on stdin, the screen to stdout, each key
 ; doing what the Keytable KEYS says
@@ -1670,7 +1802,7 @@
 (def-class Vi ()
   (doc "busybox's vi (editors/vi.c): its screen, its keys, its messages. A Vi is one an editor built on it may add keys to."
     (example "(let ((v (Vi make))) ((v keys) jumps! (list 42)) (list ((v keys) jumps? 42) (((Vi make) keys) jumps? 42)))" "(#t #f)")
-    (see main) (see make) (see keys))
+    (see main) (see edit) (see make) (see keys))
 
   keys      ; what each key does, a Keytable of its own
 
@@ -1680,6 +1812,16 @@
         (returns INTEGER "The exit status")
         (sample "(Vi main (list \"notes.txt\"))" "0"))
       (cu-vi argv %vi-busybox-keys))
+
+    (method edit (self (param text STRING "The text to edit")
+                       (param opts ALIST "(rect . FN) answers (ROW COL ROWS COLS), from 0; (read . FN) the next byte, blocking, 'resize or nil; (ready? . FN) whether a byte comes within MS milliseconds; (write . FN) takes escapes; (name . STRING) names the text; (getenv . FN) reads the environment"))
+      (doc "vi on TEXT in a rectangle of a screen the caller has raw. ZZ, :wq and :x answer the text; :w keeps it and goes on; :q, refused after a change, answers it as kept last or as it was; :q! and ZQ answer what :w kept last, or nil. The text answered ends in a newline."
+        (returns ANY "The text, or nil when it was dropped")
+        (note "rect is asked at the start, and again when read answers 'resize; vi then draws all of itself. Under 2 rows or 2 columns raises 'value at the start.")
+        (note "The end of the input raises 'io, its data ((text . STRING)), the text as it was then. One text at a time: a second edit raises 'state.")
+        (note "$EXINIT or ~/.exrc applies. :! and :features are refused, since they write over the caller's screen. Showing the cursor is the caller's.")
+        (sample "(Vi edit \"Hello\\n\" (list (pair 'rect (fn (_) (list 4 0 12 80))) (pair 'read read) (pair 'ready? ready?) (pair 'write write)))" "\"Hello\\n\""))
+      (%vi-field-run text opts))
 
     (method make (self)
       (doc "A vi whose keys do as busybox's, until they are changed; changing them changes no other."
