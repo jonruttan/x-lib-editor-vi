@@ -7,5 +7,6 @@
 
 (requires-release "v0.74.0")
 
-; The text and its undo: editor/buffer and editor/undo.
-(requires-bundle "editor" "v0.2.0" "jonruttan/x-lib-editor")
+; The text and its undo, the keys and the screen: editor/buffer, editor/undo,
+; editor/keys and editor/screen.
+(requires-bundle "editor" "v0.3.0" "jonruttan/x-lib-editor")
