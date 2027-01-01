@@ -9,4 +9,4 @@
 
 ; The text and its undo, the keys and the screen: editor/buffer, editor/undo,
 ; editor/keys and editor/screen.
-(requires-bundle "editor" "v0.3.0" "jonruttan/x-lib-editor")
+(requires-bundle "editor" "v0.4.0" "jonruttan/x-lib-editor")
