@@ -23,9 +23,7 @@
 (def %vi-fl (Options fl))   ; flash for the bell
 (def %vi-ic (Options ic))   ; ignorecase
 (def %vi-sm (Options sm))   ; showmatch
-(def %vi-ts (Options ts))   ; tabstop
 (def %vi-sy (Options sy))   ; syntax, x's own: colour by the file's grammar
-(def %vi-th (Options th))   ; theme, x's own, whose value is the Theme in use
 
 ; the run's options, made at its start: until then the class
 (def %vi-opts Options)
@@ -41,33 +39,12 @@
 ; --- :set -------------------------------------------------------------------
 
 ; :set -- with nothing or `all`, every option as it stands; else each word
-; sets an option, `no` before it clears one, ts=N sets the tab stop and
-; theme=NAME the colours syntax draws in
+; sets an option, `no` before it clears one, =VALUE gives it one
 (def %vi-colon-set
   (fn (_ args)
     (if (if (= (byte-len args) 0) #t (string=? args "all"))
-      (%vi-status-line-bold! (%vi-options-shown))
+      (%vi-status-line-bold! (%vi-option-table shown %vi-opts))
       (%vi-set-words args 0))))
-
-(def %vi-options-shown
-  (fn (_)
-    (%str-concat
-      (list (%vi-no %vi-ai) "autoindent " (%vi-no %vi-et) "expandtab "
-            (%vi-no %vi-fl) "flash " (%vi-no %vi-ic) "ignorecase "
-            (%vi-no %vi-sm) "showmatch tabstop=" (%vi-num->str (%vi-opts tabstop))
-            (if (%vi-opt? %vi-sy) (string-append " syntax" (%vi-grammar-shown) (%vi-theme-shown)) "")))))
-; =NAME, only for a grammar syntax=NAME named
-(def %vi-grammar-shown
-  (fn (_)
-    (def g (%vi-grammar-chosen))
-    (def name (if (null? g) () (g name)))
-    (if (null? name) "" (string-append "=" (cvt name cu-string-type)))))
-; theme=NAME, only for a theme other than the default
-(def %vi-theme-shown
-  (fn (_)
-    (def name ((Theme current) name))
-    (if (eq? name (lit default)) "" (string-append " theme=" (cvt name cu-string-type)))))
-(def %vi-no (fn (_ bit) (if (%vi-opt? bit) "" "no")))
 
 (def %vi-set-words
   (fn (self args i)
@@ -77,22 +54,20 @@
           (self args (%vi-skip-blanks w args)))
       ())))
 
-; busybox's setops: WORD names an option, with `no` before it to clear it;
-; only tabstop, syntax and theme take =
+; busybox's setops: WORD names an option the run's table has, with `no` before
+; it to clear it and =VALUE after it to give it one
 (def %vi-setops!
   (fn (_ word)
-    (def no (if (vi< 1 (byte-len word)) (string=? (vi-bsub word 0 2) "no") #f))
-    (def from (if no 2 0))
+    (def n (byte-len word))
+    (def no? (if (vi< 1 n) (string=? (vi-bsub word 0 2) "no") #f))
+    (def from (if no? 2 0))
     (def eq (%vi-eq-at word 0))
-    (def bit (Options bit (vi-bsub word from (vi- (if (vi< eq 0) (byte-len word) eq) from))))
-    (match
-      ((= bit 0) (%vi-bad-option word))
-      ((= bit %vi-ts) (%vi-set-tabstop word (if no -1 eq)))
-      ((= bit %vi-th) (%vi-set-theme word (if no -1 eq)))
-      ((= bit %vi-sy) (%vi-set-syntax word no eq))
-      ((vi< -1 eq) (%vi-bad-option word))
-      (no (%vi-opts off! bit))
-      (#t (%vi-opts on! bit)))))
+    (if (%vi-option-table assign! %vi-opts
+          (vi-bsub word from (vi- (if (vi< eq 0) n eq) from))
+          no?
+          (if (vi< eq 0) () (vi-bsub word (vi+ eq 1) (vi- n (vi+ eq 1)))))
+      ()
+      (%vi-status-line-bold! (string-append "bad option: " word)))))
 
 (def %vi-eq-at
   (fn (self s i)
@@ -100,38 +75,55 @@
       ((vi< i (byte-len s)) (if (= (byte-at s i) #\=) i (self s (vi+ i 1))))
       (#t -1))))
 
-(def %vi-bad-option
-  (fn (_ word) (%vi-status-line-bold! (string-append "bad option: " word))))
+; --- the options that take a value ------------------------------------------
+; each answers whether it takes what it was given, as an Optiontable asks
 
-; ts=N, N from 1 to 32; EQ is -1 when there is no =N, or for notabstop
+; ts=N, N from 1 to 32
 (def %vi-set-tabstop
-  (fn (_ word eq)
-    (def t (if (vi< eq 0) -1 (%vi-strtou word (vi+ eq 1))))
+  (fn (_ options no? value)
+    (def t (if (if no? #t (null? value)) -1 (%vi-strtou value 0)))
     (if (if (vi< 0 t) (vi< t 33) #f)
-      (%vi-opts tabstop! t)
-      (%vi-bad-option word))))
+      (do (options tabstop! t) #t)
+      #f)))
 
-; theme=NAME: draw in the theme of that name x/tool/syntax knows, the
-; default, a registered one or the user's theme file's; EQ as for tabstop
-(def %vi-set-theme
-  (fn (_ word eq)
-    (def t (if (vi< eq 0) ()
-             (Theme named (cvt (vi-bsub word (vi+ eq 1) (vi- (byte-len word) (vi+ eq 1)))
-                               %vi-symbol-type))))
-    (if (null? t) (%vi-bad-option word) (Theme use! t))))
-(def %vi-symbol-type (Type named SYMBOL))
+(def %vi-show-tabstop
+  (fn (_ options) (string-append "tabstop=" (%vi-num->str (options tabstop)))))
 
 ; sy colours by the file's grammar, sy=NAME by the grammar of that name
 ; x/tool/syntax knows, its own or a lang bundle's; nosy turns colour off
 (def %vi-set-syntax
-  (fn (_ word no eq)
-    (def g (if (vi< eq 0) ()
-             (Syntax named (cvt (vi-bsub word (vi+ eq 1) (vi- (byte-len word) (vi+ eq 1)))
-                                %vi-symbol-type))))
+  (fn (_ options no? value)
+    (def g (if (null? value) () (Syntax named (cvt value %vi-symbol-type))))
     (match
-      ((if (vi< eq 0) #f (if no #t (null? g))) (%vi-bad-option word))
+      ((if (null? value) #f (if no? #t (null? g))) #f)
       (#t (do (%vi-co choose! g (%vi-files name))
-              (if no (%vi-opts off! %vi-sy) (%vi-opts on! %vi-sy)))))))
+              (if no? (options off! %vi-sy) (options on! %vi-sy))
+              #t)))))
+
+; shown while it is on, =NAME only for a grammar syntax=NAME named
+(def %vi-show-syntax
+  (fn (_ options)
+    (if (options on? %vi-sy)
+      (let ((g (%vi-grammar-chosen)))
+        (def name (if (null? g) () (g name)))
+        (if (null? name) "syntax"
+          (string-append "syntax=" (cvt name cu-string-type))))
+      "")))
+
+; theme=NAME: draw in the theme of that name x/tool/syntax knows, the
+; default, a registered one or the user's theme file's
+(def %vi-set-theme
+  (fn (_ options no? value)
+    (def t (if (if no? #t (null? value)) () (Theme named (cvt value %vi-symbol-type))))
+    (if (null? t) #f (do (Theme use! t) #t))))
+
+; shown while syntax is on, only for a theme other than the default
+(def %vi-show-theme
+  (fn (_ options)
+    (def name ((Theme current) name))
+    (if (if (options on? %vi-sy) (eq? name (lit default)) #t) ""
+      (string-append "theme=" (cvt name cu-string-type)))))
+(def %vi-symbol-type (Type named SYMBOL))
 
 ; the number at I of S as busybox's bb_strtou reads it: a digit or a letter
 ; first, and no digit or letter after the digits; -1 when it is not one.

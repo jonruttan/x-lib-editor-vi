@@ -15,28 +15,10 @@
 
 (import x/core/doors int& int| int-)
 
-; each name :set takes, short and long, and its bit
-(def %op-names
-  (list (pair "ai" 1) (pair "autoindent" 1)
-        (pair "et" 2) (pair "expandtab" 2)
-        (pair "fl" 4) (pair "flash" 4)
-        (pair "ic" 8) (pair "ignorecase" 8)
-        (pair "sm" 16) (pair "showmatch" 16)
-        (pair "ts" 32) (pair "tabstop" 32)
-        (pair "sy" 64) (pair "syntax" 64)
-        (pair "theme" 128)))
-
-(def %op-bit
-  (fn (self name opts)
-    (match
-      ((null? opts) 0)
-      ((str=? name (first (first opts))) (rest (first opts)))
-      (#t (self name (rest opts))))))
-
 (def-class Options ()
   (doc "busybox vi's options, a bit each, with the tab stop and the autoindent's columns."
     (example "(let ((o (Options make))) (o on! (Options ai)) (list (o on? (Options ai)) (o on? (Options et)) (o tabstop)))" "(#t #f 8)")
-    (see on?) (see on!) (see bit))
+    (see on?) (see on!) (see off!))
 
   bits       ; the options on, a bit each
   tabstop    ; the tab stop, 1 through 32
@@ -50,21 +32,13 @@
     (fl 4)     ; flash for the bell
     (ic 8)     ; ignorecase
     (sm 16)    ; showmatch
-    (ts 32)    ; tabstop
     (sy 64)    ; syntax, x's own
-    (th 128)   ; theme, x's own
 
     (method make (self)
       (doc "Every option off, the tab stop 8, as busybox's INIT_G."
         (returns Options "New options")
         (example "((Options make) tabstop)" "8"))
-      (new-from self (list 'bits 0 'tabstop 8 'indentcol 0 'newindent -1)))
-
-    (method bit (self (param name STRING "An option's name, short or long"))
-      (doc "The bit of the option NAME, or 0 for none."
-        (returns INTEGER "Its bit")
-        (example "(list (Options bit \"expandtab\") (Options bit \"et\") (Options bit \"x\"))" "(2 2 0)"))
-      (%op-bit name %op-names)))
+      (new-from self (list 'bits 0 'tabstop 8 'indentcol 0 'newindent -1))))
 
   (method on? (self (param bit INTEGER "An option's bit"))
     (doc "Whether the option BIT is on." (returns BOOL "True when on")

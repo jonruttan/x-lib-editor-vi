@@ -42,6 +42,7 @@
 (import editor/keys Keys)
 (import editor/screen Pane pane-goto)
 (import editor/vi/options Options)
+(import editor/vi/optiontable Optiontable)
 (import editor/vi/registers Registers)
 (import editor/vi/marks Marks)
 (import editor/vi/search Search)
@@ -226,6 +227,8 @@
 (def %vi-kt ())
 ; what each colon command does, the run's Extable
 (def %vi-commands Extable)
+; what :set knows of each option, the run's Optiontable
+(def %vi-option-table Optiontable)
 ; what the screen shows and the output not yet written, made as a run
 ; starts, and its cells, which the refresh reads on every key
 (def %vi-scr Shown)
@@ -1567,7 +1570,8 @@
 (def %vi-tables!
   (fn (_ v)
     (set! %vi-kt ((v keys) cells))
-    (set! %vi-commands (v commands))))
+    (set! %vi-commands (v commands))
+    (set! %vi-option-table (v options))))
 
 (def %vi-start
   (fn (_ argv v)
@@ -1687,8 +1691,8 @@
     (%vi-pane-make!)
     (%vi-winched!)))
 
-; the applet: keys from the terminal on stdin, the screen to stdout, the keys
-; and the colon commands doing what V, a Vi, has for them
+; the applet: keys from the terminal on stdin, the screen to stdout, the keys,
+; the colon commands and the options being those of V, a Vi
 (def cu-vi
   (fn (_ argv v)
     (cu-stdin-to-command!)
@@ -1810,12 +1814,13 @@
 (include-once "./bindings.x")
 
 (def-class Vi ()
-  (doc "busybox's vi (editors/vi.c): its screen, its keys, its messages. A Vi is one an editor built on it may add keys and colon commands to."
+  (doc "busybox's vi (editors/vi.c): its screen, its keys, its messages. A Vi is one an editor built on it may add keys, colon commands and options to."
     (example "(let ((v (Vi make))) ((v keys) jumps! (list 42)) (list ((v keys) jumps? 42) (((Vi make) keys) jumps? 42)))" "(#t #f)")
-    (see main) (see edit) (see make) (see keys) (see commands))
+    (see main) (see edit) (see make) (see keys) (see commands) (see options))
 
   keys      ; what each key does, a Keytable of its own
   commands  ; what each colon command does, an Extable of its own
+  options   ; what :set knows of each option, an Optiontable of its own
 
   (static
     (method main (self (param argv LIST "The command line after the program's name, as strings"))
@@ -1835,10 +1840,11 @@
       (%vi-field-run text opts))
 
     (method make (self)
-      (doc "A vi whose keys and colon commands do as busybox's, until they are changed; changing them changes no other."
+      (doc "A vi whose keys, colon commands and options do as busybox's, until they are changed; changing them changes no other."
         (returns Vi "New vi"))
       (new-from self
-        (list 'keys (%vi-busybox-keys copy) 'commands (%vi-busybox-commands copy)))))
+        (list 'keys (%vi-busybox-keys copy) 'commands (%vi-busybox-commands copy)
+              'options (%vi-busybox-options copy)))))
 
   (method keys (self)
     (doc "What each key does in this vi's command mode, to add to or change before it runs."
@@ -1852,6 +1858,12 @@
       (example "(null? (((Vi make) commands) find \"split\"))" "#f")
       (example "(null? (((Vi make) commands) find \"bnext\"))" "#t"))
     (field 'commands))
+
+  (method options (self)
+    (doc "The options :set knows in this vi, to add to before it runs."
+      (returns Optiontable "The options")
+      (example "(((Vi make) options) shown (Options make))" "\"noautoindent noexpandtab noflash noignorecase noshowmatch tabstop=8\""))
+    (field 'options))
 
   (method run (self (param argv LIST "The command line after the program's name, as strings"))
     (doc "This vi on the terminal, as Vi main."
