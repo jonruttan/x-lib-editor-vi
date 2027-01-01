@@ -54,6 +54,8 @@
 (import editor/vi/typed Typed)
 (import editor/vi/terminal Terminal)
 (import editor/vi/keytable Keytable keytable-at kt-command kt-motion kt-repeats kt-jumps)
+(import editor/vi/excommand Excommand)
+(import editor/vi/extable Extable)
 (import editor/vi/editing Editing ed-dot ed-count ed-mode ed-aim ed-keep-aim ed-error
   ed-began ed-replace-at ed-open ed-line)
 (import editor/vi/view View view-top view-rows view-columns view-row view-column
@@ -222,6 +224,8 @@
 (def %vi-ed ())
 ; what each key does, the cells of the run's Keytable, asked on every key
 (def %vi-kt ())
+; what each colon command does, the run's Extable
+(def %vi-commands Extable)
 ; what the screen shows and the output not yet written, made as a run
 ; starts, and its cells, which the refresh reads on every key
 (def %vi-scr Shown)
@@ -1559,9 +1563,15 @@
 ; busybox's vi_main from its getopt32: -H lists the features and -h the
 ; usage, both ending at once; -R reads every file read-only; each -c is run
 ; when the first file is in
+; the run's tables made those of V, a Vi
+(def %vi-tables!
+  (fn (_ v)
+    (set! %vi-kt ((v keys) cells))
+    (set! %vi-commands (v commands))))
+
 (def %vi-start
-  (fn (_ argv keys)
-    (set! %vi-kt (keys cells))
+  (fn (_ argv v)
+    (%vi-tables! v)
     (def o (%vi-parse argv))
     (match
       ((Opts on? o "-H") (do (%vi-show-help) (%vi-usage)))
@@ -1650,7 +1660,7 @@
               'raw (fn (_) ())
               'cooked (fn (_) ())
               'stop (fn (_) ()))))
-    (set! %vi-kt (%vi-busybox-keys cells))
+    (%vi-tables! %vi-busybox)
     (vi-init-g!)
     (set! %vi-initial-cmds ())
     (%vi-startup-cmds!)
@@ -1677,10 +1687,10 @@
     (%vi-pane-make!)
     (%vi-winched!)))
 
-; the applet: keys from the terminal on stdin, the screen to stdout, each key
-; doing what the Keytable KEYS says
+; the applet: keys from the terminal on stdin, the screen to stdout, the keys
+; and the colon commands doing what V, a Vi, has for them
 (def cu-vi
-  (fn (_ argv keys)
+  (fn (_ argv v)
     (cu-stdin-to-command!)
     (%vi-input! %vi-tty-read %vi-tty-ready?)
     (def saved (list ()))
@@ -1695,7 +1705,7 @@
               'stop (fn (_) (sys-kill (Sys getpid) (Sys sigstop))))))
     (Sys catch-signal (Sys sigwinch))
     (Sys catch-signal (Sys sigtstp))
-    (def st (guard (e (do (%vi-signals-default!) (error e))) (%vi-start argv keys)))
+    (def st (guard (e (do (%vi-signals-default!) (error e))) (%vi-start argv v)))
     (%vi-signals-default!)
     st))
 
@@ -1771,7 +1781,7 @@
 (def %vi-script Typed)
 
 (def vi-typed
-  (fn (_ argv bursts rows cols . keys)
+  (fn (_ argv bursts rows cols . v)
     (def t
       (Typed make %vi-typed-waiting bursts (if (= rows 0) () (pair cols rows))
         %vi-signals!))
@@ -1788,7 +1798,7 @@
               'raw (fn (_) ())
               'cooked (fn (_) ())
               'stop (fn (_) (t stop!)))))
-    (%vi-start argv (if (null? keys) %vi-busybox-keys (first keys)))))
+    (%vi-start argv (if (null? v) %vi-busybox (first v)))))
 
 ; The module's other files, read into it here, in the order they load.
 (include-once "./move.x")
@@ -1800,18 +1810,19 @@
 (include-once "./bindings.x")
 
 (def-class Vi ()
-  (doc "busybox's vi (editors/vi.c): its screen, its keys, its messages. A Vi is one an editor built on it may add keys to."
+  (doc "busybox's vi (editors/vi.c): its screen, its keys, its messages. A Vi is one an editor built on it may add keys and colon commands to."
     (example "(let ((v (Vi make))) ((v keys) jumps! (list 42)) (list ((v keys) jumps? 42) (((Vi make) keys) jumps? 42)))" "(#t #f)")
-    (see main) (see edit) (see make) (see keys))
+    (see main) (see edit) (see make) (see keys) (see commands))
 
   keys      ; what each key does, a Keytable of its own
+  commands  ; what each colon command does, an Extable of its own
 
   (static
     (method main (self (param argv LIST "The command line after the program's name, as strings"))
       (doc "vi on the terminal: the keys from standard input, the screen to standard output, each FILE of ARGV edited in turn, with -c CMD, -R and -H as busybox takes them."
         (returns INTEGER "The exit status")
         (sample "(Vi main (list \"notes.txt\"))" "0"))
-      (cu-vi argv %vi-busybox-keys))
+      (cu-vi argv %vi-busybox))
 
     (method edit (self (param text STRING "The text to edit")
                        (param opts ALIST "(rect . FN) answers (ROW COL ROWS COLS), from 0; (read . FN) the next byte, blocking, 'resize or nil; (ready? . FN) whether a byte comes within MS milliseconds; (write . FN) takes escapes; (name . STRING) names the text; (getenv . FN) reads the environment"))
@@ -1824,9 +1835,10 @@
       (%vi-field-run text opts))
 
     (method make (self)
-      (doc "A vi whose keys do as busybox's, until they are changed; changing them changes no other."
+      (doc "A vi whose keys and colon commands do as busybox's, until they are changed; changing them changes no other."
         (returns Vi "New vi"))
-      (new-from self (list 'keys (%vi-busybox-keys copy)))))
+      (new-from self
+        (list 'keys (%vi-busybox-keys copy) 'commands (%vi-busybox-commands copy)))))
 
   (method keys (self)
     (doc "What each key does in this vi's command mode, to add to or change before it runs."
@@ -1834,11 +1846,21 @@
       (example "(null? (((Vi make) keys) command 113))" "#t"))
     (field 'keys))
 
+  (method commands (self)
+    (doc "What each colon command does in this vi, to add to before it runs. One added is asked before those here, so it can take a word busybox gives another."
+      (returns Extable "The commands")
+      (example "(null? (((Vi make) commands) find \"split\"))" "#f")
+      (example "(null? (((Vi make) commands) find \"bnext\"))" "#t"))
+    (field 'commands))
+
   (method run (self (param argv LIST "The command line after the program's name, as strings"))
     (doc "This vi on the terminal, as Vi main."
       (returns INTEGER "The exit status")
       (sample "((Vi make) run (list \"notes.txt\"))" "0"))
-    (cu-vi argv (field 'keys))))
+    (cu-vi argv self)))
+
+; busybox's vi, which Vi main and Vi edit run; nothing adds to it
+(def %vi-busybox (Vi make))
 
 (provide editor/vi/editor Vi vi% vi& vi+ vi- vi-bsub vi-bundle-version vi-dim vi-in?
   vi-init-g! vi-init-text-buffer! vi-key-down vi-key-end vi-key-home

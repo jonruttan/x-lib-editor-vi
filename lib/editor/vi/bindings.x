@@ -1,6 +1,6 @@
 ; # x-lib-editor-vi -- the vi editor, as a library
 ;
-; ## lib/editor/vi/bindings.x -- busybox's keys
+; ## lib/editor/vi/bindings.x -- busybox's keys and colon commands
 ;
 ; @author [Jon Ruttan](jonruttan@gmail.com)
 ; @copyright 2026 Jon Ruttan
@@ -8,7 +8,8 @@
 ;
 ; busybox's do_cmd switch, the motions its find_range takes, its
 ; modifying_cmds and the commands its check_context remembers a jump for, as
-; one Keytable.  It is read, never changed: an editor adding keys takes a copy.
+; one Keytable; and the names its colon tries, as one Extable.  Both are read,
+; never changed: an editor adding to them takes copies, as Vi make does.
 
 (module editor/vi/editor)
 
@@ -34,7 +35,7 @@
 (%vi-bind! (list #\k #\-) %vi-cmd-up %vi-range-whole)
 (%vi-bind! (list vi-key-up) %vi-cmd-up ())
 (%vi-bind! (list #\0) %vi-cmd-digit %vi-range-before)
-(%vi-bind! (List range #\1 (vi+ #\9 1)) %vi-cmd-digit ())
+(%vi-bind! (List range 49 58) %vi-cmd-digit ())
 (%vi-bind! (list #\$) %vi-cmd-dollar %vi-range-through)
 (%vi-bind! (list vi-key-end) %vi-cmd-dollar ())
 (%vi-bind! (list vi-key-home) %vi-dot-begin! ())
@@ -109,3 +110,36 @@
 ; the commands after which '' comes back
 (%vi-busybox-keys jumps!
   (list #\: #\% #\{ #\} #\' #\G #\H #\L #\M #\z #\/ #\? #\N #\n))
+
+; --- the colon commands -----------------------------------------------------
+
+; :w :wq :wn and :x, told apart by their word
+(def %vi-colon-save
+  (fn (_ x) (%vi-colon-write (x word) (x args) (x force?) (x from) (x to))))
+
+; busybox's colon, in the order it asks.  The s after set takes any word that
+; starts with s, and the ! the rest of the line: both read it themselves.
+(def %vi-busybox-commands
+  (Extable make
+    (list
+      (list "!" 0 (fn (_ x) (%vi-colon-shell (x line) (x at) (x addressed?))))
+      (list "=" 1 (fn (_ x) (%vi-colon-number (x addressed?) (x last-line))))
+      (list "delete" 1 (fn (_ x) (%vi-colon-delete (x addressed?) (x from) (x to))))
+      (list "edit" 1 (fn (_ x) (%vi-colon-edit (x word) (x args) (x force?))))
+      (list "file" 1 (fn (_ x) (%vi-colon-file (x args) (x last-line))))
+      (list "features" 1 %vi-colon-features)
+      (list "list" 1 (fn (_ x) (%vi-colon-list (x addressed?) (x from) (x to))))
+      (list "quit" 1 (fn (_ x) (%vi-colon-quit (x word) (x force?))))
+      (list "next" 1 (fn (_ x) (%vi-colon-quit (x word) (x force?))))
+      (list "prev" 1 (fn (_ x) (%vi-colon-quit (x word) (x force?))))
+      (list "read" 1 (fn (_ x) (%vi-colon-read (x args) (x last-line) (x addressed?))))
+      (list "rewind" 1 (fn (_ x) (%vi-colon-rewind (x word) (x force?))))
+      (list "set" 2 (fn (_ x) (%vi-colon-set (x args))))
+      (list "s" 0 (fn (_ x) (%vi-colon-substitute (x line) (x at) (x addressed?) (x range?)
+                              (x first-line) (x last-line) (x from))))
+      (list "version" 1 (fn (_) (%vi-status-line! (vi-bundle-version))))
+      (list "write" 1 %vi-colon-save)
+      (list "wq" 2 %vi-colon-save)
+      (list "wn" 2 %vi-colon-save)
+      (list "x" 1 %vi-colon-save)
+      (list "yank" 1 (fn (_ x) (%vi-colon-yank (x addressed?) (x from) (x to)))))))
