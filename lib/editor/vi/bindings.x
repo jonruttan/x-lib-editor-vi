@@ -1,6 +1,6 @@
 ; # x-lib-editor-vi -- the vi editor, as a library
 ;
-; ## lib/editor/vi/bindings.x -- busybox's keys and colon commands
+; ## lib/editor/vi/bindings.x -- busybox's keys, colon commands and options
 ;
 ; @author [Jon Ruttan](jonruttan@gmail.com)
 ; @copyright 2026 Jon Ruttan
@@ -8,8 +8,9 @@
 ;
 ; busybox's do_cmd switch, the motions its find_range takes, its
 ; modifying_cmds and the commands its check_context remembers a jump for, as
-; one Keytable; and the names its colon tries, as one Extable.  Both are read,
-; never changed: an editor adding to them takes copies, as Vi make does.
+; one Keytable; the names its colon tries, as one Extable; and the options :set
+; knows, as one Optiontable.  They are read, never changed: an editor adding to
+; them takes copies, as Vi make does.
 
 (module editor/vi/editor)
 
@@ -143,3 +144,16 @@
       (list "wn" 2 %vi-colon-save)
       (list "x" 1 %vi-colon-save)
       (list "yank" 1 (fn (_ x) (%vi-colon-yank (x addressed?) (x from) (x to)))))))
+
+; --- the options ------------------------------------------------------------
+
+; busybox's setops, in the order :set shows them, then x's own syntax and theme
+(def %vi-busybox-options (Optiontable make))
+(%vi-busybox-options flag! (list "autoindent" "ai") %vi-ai)
+(%vi-busybox-options flag! (list "expandtab" "et") %vi-et)
+(%vi-busybox-options flag! (list "flash" "fl") %vi-fl)
+(%vi-busybox-options flag! (list "ignorecase" "ic") %vi-ic)
+(%vi-busybox-options flag! (list "showmatch" "sm") %vi-sm)
+(%vi-busybox-options option! (list "tabstop" "ts") %vi-set-tabstop %vi-show-tabstop)
+(%vi-busybox-options option! (list "syntax" "sy") %vi-set-syntax %vi-show-syntax)
+(%vi-busybox-options option! (list "theme") %vi-set-theme %vi-show-theme)
