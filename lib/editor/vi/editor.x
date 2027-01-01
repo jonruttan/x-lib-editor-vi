@@ -1816,7 +1816,7 @@
 (def-class Vi ()
   (doc "busybox's vi (editors/vi.c): its screen, its keys, its messages. A Vi is one an editor built on it may add keys, colon commands and options to."
     (example "(let ((v (Vi make))) ((v keys) jumps! (list 42)) (list ((v keys) jumps? 42) (((Vi make) keys) jumps? 42)))" "(#t #f)")
-    (see main) (see edit) (see make) (see keys) (see commands) (see options))
+    (see main) (see edit) (see make) (see keys) (see commands) (see options) (see message!))
 
   keys      ; what each key does, a Keytable of its own
   commands  ; what each colon command does, an Extable of its own
@@ -1838,6 +1838,12 @@
         (note "$EXINIT or ~/.exrc applies. :! and :features are refused, since they write over the caller's screen. Showing the cursor is the caller's.")
         (sample "(Vi edit \"Hello\\n\" (list (pair 'rect (fn (_) (list 4 0 12 80))) (pair 'read read) (pair 'ready? ready?) (pair 'write write)))" "\"Hello\\n\""))
       (%vi-field-run text opts))
+
+    (method message! (self (param text STRING "What to say"))
+      (doc "TEXT on the bottom line of the vi that is running, until the next message: what a key or a colon command added to a vi answers with."
+        (returns ANY "Nothing of use")
+        (sample "(((Vi make) commands) command! \"version\" 1 (fn (_ x) (Vi message! \"1.0\")))" ""))
+      (%vi-status-line! text))
 
     (method make (self)
       (doc "A vi whose keys, colon commands and options do as busybox's, until they are changed; changing them changes no other."
