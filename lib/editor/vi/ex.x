@@ -76,10 +76,6 @@
       (%vi-search-count dir (%vi-search text))
       (%vi-status-line-bold! "No previous search"))))
 
-; the Nth of a colon command's parts
-(def %vi-part
-  (fn (self l n) (if (= n 0) (first l) (self (rest l) (vi- n 1)))))
-
 (def %vi-byte-of
   (fn (_ s i) (if (vi< i (byte-len s)) (vi& (byte-at s i) 255) 0)))
 
@@ -263,8 +259,9 @@
 (def %vi-colon-addressed
   (fn (_ buf a)
     (if (null? a) ()
-      (%vi-colon-parts buf (first a) (first (rest a)) (first (rest (rest a)))
-        (first (rest (rest (rest a))))))))
+      (%vi-colon-range
+        (%vi-colon-parts buf (first a) (first (rest a)) (first (rest (rest a)))
+          (first (rest (rest (rest a)))))))))
 
 (def %vi-colon-parts
   (fn (_ buf i b e got)
@@ -272,76 +269,47 @@
     (def word (vi-bsub buf i (vi-min 9 (vi- w i))))
     (def n (byte-len word))
     (def force? (if (vi< 0 n) (= (byte-at word (vi- n 1)) #\!) #f))
-    (def cmd (if (if force? (vi< 1 n) #f) (vi-bsub word 0 (vi- n 1)) word))
     (def a (%vi-skip-blanks w buf))
-    (def args (vi-bsub buf a (vi- (byte-len buf) a)))
-    (%vi-colon-range (list buf cmd args force? (vi< 0 (vi& got 1)) (= (vi& got 3) 3) i) b e)))
+    (Excommand make
+      (list 'line buf 'at i
+            'word (if (if force? (vi< 1 n) #f) (vi-bsub word 0 (vi- n 1)) word)
+            'args (vi-bsub buf a (vi- (byte-len buf) a))
+            'force? force?
+            'addressed? (vi< 0 (vi& got 1))
+            'range? (= (vi& got 3) 3)
+            'first-line b 'last-line e))))
 
-; the range the addresses name, checked: the whole text when none was given
+; the range the addresses of X name, checked: the whole text when none was given
 (def %vi-colon-range
-  (fn (_ parts b e)
-    (def got? (first (rest (rest (rest (rest parts))))))
-    (def range? (first (rest (rest (rest (rest (rest parts)))))))
+  (fn (_ x)
+    (def b (x first-line))
+    (def e (x last-line))
     (def lines (%vi-count-lines 0 (vi- %vi-end 1)))
     (match
-      ((if got? #f #t) (%vi-colon-cmd parts b e 0 (vi- %vi-end 1)))
+      ((not (x addressed?)) (%vi-colon-run (x over! 0 (vi- %vi-end 1))))
       ((if (vi< e 0) #t (vi< lines e)) (%vi-status-line-bold! "Invalid range"))
-      ((if range? #f #t)
-        (%vi-colon-cmd parts b e (%vi-find-line e) (%vi-end-line (%vi-find-line e))))
+      ((not (x range?))
+        (%vi-colon-run (x over! (%vi-find-line e) (%vi-end-line (%vi-find-line e)))))
       ((match ((vi< b 0) #t) ((vi< lines b) #t) (#t (vi< e b)))
         (%vi-status-line-bold! "Invalid range"))
-      (#t (%vi-colon-cmd parts b e (%vi-find-line b) (%vi-end-line (%vi-find-line e)))))))
+      (#t (%vi-colon-run (x over! (%vi-find-line b) (%vi-end-line (%vi-find-line e))))))))
 
-(def %vi-colon-cmd
-  (fn (_ parts b e q r)
-    (def buf (first parts))
-    (def cmd (first (rest parts)))
-    (def args (first (rest (rest parts))))
-    (def force? (first (rest (rest (rest parts)))))
-    (def got? (first (rest (rest (rest (rest parts))))))
-    (def c0 (%vi-byte-of cmd 0))
-    (match
-      ((= (byte-len cmd) 0)
-        (if (vi< e 0) () (do (obj-set! %vi-ed ed-dot (%vi-find-line e)) (%vi-dot-skip-over-ws!))))
-      ((= c0 #\!) (%vi-colon-shell buf (%vi-part parts 6) got?))
-      ((if (= c0 #\=) (= (byte-len cmd) 1) #f)
-        (%vi-status-line! (%vi-num->str (if got? e (%vi-count-lines 0 (obj-ref %vi-ed ed-dot))))))
-      ((%vi-prefix? cmd "delete") (%vi-colon-delete got? q r))
-      ((%vi-prefix? cmd "edit") (%vi-colon-edit cmd args force?))
-      ((%vi-prefix? cmd "file") (%vi-colon-file args e))
-      ((%vi-prefix? cmd "features") (%vi-colon-features))
-      ((%vi-prefix? cmd "list") (%vi-colon-list got? q r))
-      ((%vi-one-of-prefix? cmd (list "quit" "next" "prev")) (%vi-colon-quit cmd force?))
-      ((%vi-prefix? cmd "read") (%vi-colon-read args e got?))
-      ((%vi-prefix? cmd "rewind") (%vi-colon-rewind cmd force?))
-      ((if (%vi-prefix? cmd "set") (vi< 1 (byte-len cmd)) #f) (%vi-colon-set args))
-      ((= c0 #\s) (%vi-colon-substitute buf (%vi-part parts 6) got? (%vi-part parts 5) b e q))
-      ((%vi-prefix? cmd "version") (%vi-status-line! (vi-bundle-version)))
-      ((%vi-write-cmd? cmd) (%vi-colon-write cmd args force? q r))
-      ((%vi-prefix? cmd "yank") (%vi-colon-yank got? q r))
-      (#t (%vi-not-implemented cmd)))))
+; an address alone goes to its line; else what the run's table has for the word
+(def %vi-colon-run
+  (fn (_ x)
+    (if (= (byte-len (x word)) 0) (%vi-colon-line (x last-line))
+      (let ((run (%vi-commands find (x word))))
+        (if (null? run) (%vi-not-implemented (x word)) (run x))))))
 
-(def %vi-one-of-prefix?
-  (fn (self cmd names)
-    (match
-      ((null? names) #f)
-      ((%vi-prefix? cmd (first names)) #t)
-      (#t (self cmd (rest names))))))
+(def %vi-colon-line
+  (fn (_ e)
+    (if (vi< e 0) ()
+      (do (obj-set! %vi-ed ed-dot (%vi-find-line e)) (%vi-dot-skip-over-ws!)))))
 
-; CMD a prefix of NAME, as busybox's strncmp over CMD's length
-(def %vi-prefix?
-  (fn (_ cmd name)
-    (if (vi< (byte-len name) (byte-len cmd)) #f
-      (string=? cmd (vi-bsub name 0 (byte-len cmd))))))
-
-; :w and what abbreviates it, :wq, :wn and :x
-(def %vi-write-cmd?
-  (fn (_ cmd)
-    (match
-      ((%vi-prefix? cmd "write") #t)
-      ((string=? cmd "wq") #t)
-      ((string=? cmd "wn") #t)
-      (#t (string=? cmd "x")))))
+; := -- the line's number
+(def %vi-colon-number
+  (fn (_ got? e)
+    (%vi-status-line! (%vi-num->str (if got? e (%vi-count-lines 0 (obj-ref %vi-ed ed-dot)))))))
 
 ; the line Q through R as the current line when no address was given
 (def %vi-or-this-line
