@@ -197,6 +197,20 @@
     (let ((done ((field 'undo) pop!)))
       (%t-counted set-field! ((field 'undo) modified))
       (%t-took field set-field!)
-      done)))
+      done))
+
+  (method redo! (self)
+    (doc "What the newest pop! undid, made again, as Undo's redo! answers it; the view is taken again."
+      (returns LIST "The records made again")
+      (example "(let ((t (Text make))) (t inserted! 0 \"abc\" 1) (t pop!) (list (t redo!) (first (rest (rest (t view))))))" "(((0 0 3 1)) 3)"))
+    (let ((again ((field 'undo) redo!)))
+      (%t-counted set-field! ((field 'undo) modified))
+      (%t-took field set-field!)
+      again))
+
+  (method forget-undone! (self)
+    (doc "Nothing to redo." (returns Text "self"))
+    ((field 'undo) forget-undone!)
+    self))
 
 (provide editor/vi/text Text)
