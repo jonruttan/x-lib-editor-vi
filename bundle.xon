@@ -5,7 +5,7 @@
 ; Helium: each module imports what it uses.
 (dialect he)
 
-(requires-release "v0.74.0")
+(requires-release "v0.75.0")
 
 ; The text and its undo, the keys and the screen: editor/buffer, editor/undo,
 ; editor/keys and editor/screen.
