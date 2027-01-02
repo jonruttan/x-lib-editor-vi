@@ -1009,11 +1009,15 @@
       p)))
 
 ; Backspace: in replace mode, back over what was replaced, undoing it; else
-; the byte before P out, onto the queue
+; the byte before P out, onto the queue.  What replace mode's Backspace undoes
+; is typing, and no redo's.
 (def %vi-insert-backspace
   (fn (_ p)
     (match
-      ((= (obj-ref %vi-ed ed-mode) 2) (if (vi< (obj-ref %vi-ed ed-replace-at) p) (do (%vi-undo-pop!) (vi- p 1)) p))
+      ((= (obj-ref %vi-ed ed-mode) 2)
+        (if (vi< (obj-ref %vi-ed ed-replace-at) p)
+          (do (%vi-undo-pop!) (%vi-txt forget-undone!) (vi- p 1))
+          p))
       ((vi< 0 p) (%vi-hole-delete! (vi- p 1) (vi- p 1) %vi-allow-undo-queued))
       (#t p))))
 
@@ -1816,7 +1820,8 @@
 (def-class Vi ()
   (doc "busybox's vi (editors/vi.c): its screen, its keys, its messages. A Vi is one an editor built on it may add keys, colon commands and options to."
     (example "(let ((v (Vi make))) ((v keys) jumps! (list 42)) (list ((v keys) jumps? 42) (((Vi make) keys) jumps? 42)))" "(#t #f)")
-    (see main) (see edit) (see make) (see keys) (see commands) (see options) (see message!))
+    (see main) (see edit) (see make) (see keys) (see commands) (see options) (see message!)
+    (see change!) (see cursor) (see cursor!))
 
   keys      ; what each key does, a Keytable of its own
   commands  ; what each colon command does, an Extable of its own
@@ -1844,6 +1849,28 @@
         (returns ANY "Nothing of use")
         (sample "(((Vi make) commands) command! \"version\" 1 (fn (_ x) (Vi message! \"1.0\")))" ""))
       (%vi-status-line! text))
+
+    (method change! (self (param run CALLABLE "A function of the running vi's Text"))
+      (doc "RUN called with the text of the vi that is running, an editor/vi/text Text, and vi told of what it did: how a key or a colon command added to a vi changes the text. A change that u is to take back is pushed on the Text before it is made."
+        (returns ANY "What RUN answered")
+        (sample "(Vi change! (fn (_ t) (t inserted! (Vi cursor) \"hello\" (Undo alone))))" ""))
+      (%vi-undo-queue-commit!)
+      (def answered (run %vi-txt))
+      (%vi-sync!)
+      answered)
+
+    (method cursor (self)
+      (doc "Where the cursor of the vi that is running is, as an offset in its text."
+        (returns INTEGER "The offset")
+        (sample "(Vi cursor)" "0"))
+      (obj-ref %vi-ed ed-dot))
+
+    (method cursor! (self (param p INTEGER "An offset"))
+      (doc "The cursor of the vi that is running put at P, or at the nearest place the text has."
+        (returns INTEGER "Where it is")
+        (sample "(Vi cursor! 0)" "0"))
+      (obj-set! %vi-ed ed-dot (%vi-bound-dot p))
+      (obj-ref %vi-ed ed-dot))
 
     (method make (self)
       (doc "A vi whose keys, colon commands and options do as busybox's, until they are changed; changing them changes no other."
